@@ -13,6 +13,9 @@ on:
           - nemotron-en-0.6b-160ms
           - zipformer-en-fp32
 
+permissions:
+  contents: write # lets the build publish the APK on the Releases page
+
 env:
   SHERPA_VERSION: "2.0.4"
   MODEL: ${{ inputs.model || 'nemotron-en-0.6b-160ms' }}
@@ -60,3 +63,15 @@ jobs:
           name: BeamPrompter-APK-${{ env.MODEL }}
           path: BeamPrompter-${{ env.MODEL }}.apk
           compression-level: 0
+
+      # Releases show up fine in a tablet browser and download as a plain .apk (no zip).
+      - name: Publish to Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" "BeamPrompter-${MODEL}.apk" \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "BeamPrompter build ${{ github.run_number }} (${MODEL})" \
+            --notes "On the tablet: tap the .apk below to download it, then open it from My Files → Downloads to install." \
+            --latest

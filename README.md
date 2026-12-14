@@ -22,8 +22,8 @@ it waits while you ad-lib and catches up if you skip a line.
 The APK is about 700 MB because the speech model is inside it.
 
 1. Get `BeamPrompter-….apk` onto the tablet, by any of:
-   - **Cloud build:** push this repo to GitHub and open **Actions → Build BeamPrompter APK**. When it
-     finishes, download the artifact on the tablet and unzip it in **My Files**.
+   - **Cloud build:** every push to `main` builds the APK and publishes it on the repo's **Releases**
+     page. On the tablet, open `github.com/<you>/beamprompter/releases/latest` and tap the `.apk`.
    - **USB:** copy the APK to the tablet's Download folder.
    - **adb:** with USB debugging on, run `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
 2. Tap the APK in **My Files**. If Samsung blocks unknown apps, tap **Settings**, allow **My Files**,
