@@ -15,12 +15,12 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import com.beamprompter.ui.TeleprompterApp
-import com.beamprompter.ui.TeleprompterViewModel
+import com.beamprompter.ui.AppViewModel
+import com.beamprompter.ui.BeamPrompterApp
 
 class MainActivity : ComponentActivity() {
 
-    private val viewModel: TeleprompterViewModel by viewModels()
+    private val viewModel: AppViewModel by viewModels()
     private var hasMicPermission by mutableStateOf(false)
 
     private val micPermissionLauncher = registerForActivityResult(
@@ -39,12 +39,17 @@ class MainActivity : ComponentActivity() {
         ) == PackageManager.PERMISSION_GRANTED
 
         setContent {
-            TeleprompterApp(
+            BeamPrompterApp(
                 viewModel = viewModel,
                 hasMicPermission = hasMicPermission,
                 onRequestMicPermission = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) }
             )
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        viewModel.onForeground()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -55,8 +60,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        // Android cuts background apps off from the mic, so stop cleanly instead of going deaf.
-        viewModel.stopPrompting()
+        viewModel.onBackground()
     }
 
     private fun enableImmersiveFullscreen() {

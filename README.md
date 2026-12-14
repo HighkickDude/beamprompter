@@ -7,66 +7,100 @@ Speech recognition runs fully offline on the tablet, and the script follows your
 it waits while you ad-lib and catches up if you skip a line.
 
 - **Offline streaming speech recognition** with [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)
-  and NVIDIA's Nemotron Speech Streaming 0.6B model (English, int8, 160 ms chunks).
+  and NVIDIA's Nemotron Speech Streaming 0.6B model (English, int8, 160 ms chunks), or the lighter
+  Zipformer model. Switch between them in Settings.
+- **Script library**: scripts are filed in projects. Create, rename, duplicate, move and delete them,
+  or import `.txt` files.
 - **Mirrored text for the glass**, plus a vertical flip, with controls that stay readable on the tablet.
 - **Eye-line markers**: the line you're reading sits level with the camera lens.
-- **Manual speed mode** (words per minute) when you don't want voice sync.
+- **Text and layout options**: font, weight, size, line spacing, letter spacing, alignment, ALL CAPS,
+  side margins (up to 480 dp), text and background colors, how the current word is marked, how dim
+  the text already read is, progress bar, scroll smoothness.
+- **Microphone choice**: built-in mics, USB-C and wireless receivers, headset jacks and Bluetooth
+  headsets, with a level meter to test them.
+- **Countdown** of 1 to 10 seconds before a take, or none.
+- **Fixed-speed mode** (words per minute) when you don't want voice sync.
 - **Remote control**: Bluetooth clickers and keyboards work: Space/Enter start and stop, ↑/↓ nudge,
   R goes back to the top. Long-press a word to jump there for a pickup.
-- The script and rig settings are kept between launches.
+- **Updates itself** from this repository's Releases page.
 
-`design/mockup.html` is an interactive mockup of the app that opens in any browser.
+`design/mockup.html` is an interactive mockup of the first version, which opens in any browser.
 
 ## Install on the tablet
 
-The APK is about 700 MB because the speech model is inside it.
+The app is about 50 MB. It downloads its speech model (about 640 MB) once, on first run.
 
-1. Get `BeamPrompter-….apk` onto the tablet, by any of:
-   - **Cloud build:** every push to `main` builds the APK and publishes it on the repo's **Releases**
-     page. On the tablet, open `github.com/<you>/beamprompter/releases/latest` and tap the `.apk`.
-   - **USB:** copy the APK to the tablet's Download folder.
-   - **adb:** with USB debugging on, run `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
+1. On the tablet, open `github.com/<you>/beamprompter/releases/latest` and tap the `.apk`.
 2. Tap the APK in **My Files**. If Samsung blocks unknown apps, tap **Settings**, allow **My Files**,
    go back and tap **Install**. If Play Protect warns about an unknown developer, choose
    **More details → Install anyway** (normal for a self-built app).
-3. Open **BeamPrompter**, tap **Grant Mic**, wait for "Offline ASR ready" to turn green, then tap **Prompt**.
+3. Open **BeamPrompter**, tap **Grant Mic**, then **Set up** on the banner.
+4. The repository is private, so the app needs a read-only token to download from it. Tap
+   **Create a token on GitHub** and make a fine-grained token with:
+   - **Repository access:** Only select repositories → `beamprompter`
+   - **Permissions:** Contents → Read-only
+   - **Expiration:** as long as you like (when it expires, paste a new one here)
+
+   Copy the token, paste it into **GitHub token** and tap **Save**. The speech model starts downloading.
+5. Tap **Allow BeamPrompter to install updates** under Updates and switch it on.
+
+From then on, new builds download in the background and install when you're back in the script
+library (never during a take). Turn that off in Settings → Updates to install them yourself.
 
 During voice sync the top bar shows a speed figure (RTF, decoding time ÷ speaking time).
 Green means the model comfortably keeps up; red means it falls behind, and the lighter
-Zipformer model (below) is the better choice.
+Zipformer model is the better choice.
 
 ## Build it yourself
 
 Needs JDK 17 and the Android SDK (Android Studio includes both).
 
 ```bash
-bash scripts/fetch-deps.sh                     # sherpa-onnx AAR + Nemotron model (~700 MB download)
-bash scripts/fetch-deps.sh zipformer-en-fp32   # or: the lighter Zipformer model from 2023
-./gradlew testDebugUnitTest assembleDebug
+bash scripts/fetch-deps.sh          # sherpa-onnx AAR
+./gradlew testReleaseUnitTest assembleRelease
 ```
 
-The APK lands in `app/build/outputs/apk/debug/app-debug.apk`. On GitHub, **Run workflow** on the
-Actions tab lets you pick the model.
+For an offline test build with the model inside the APK (about 700 MB), run
+`BUNDLE_MODEL=nemotron-en-0.6b-160ms bash scripts/fetch-deps.sh` first.
+
+### Signing and updates
+
+Android installs an update only if it's signed with the same key as the installed app. The cloud
+build signs with the key in the repository secrets `BEAM_KEYSTORE_BASE64`, `BEAM_KEYSTORE_PASSWORD`
+and `BEAM_KEY_ALIAS`; local builds use `keystore/keystore.properties` (git-ignored). Keep a backup of
+`keystore/`: if the key is lost, the next build can't update the app, and it has to be reinstalled.
+
+The cloud build numbers each build with its run number and publishes it as a `build-N` release. The
+speech models are published once as `model-<id>` releases (marked pre-release) that the app downloads.
 
 ## Rig tips
 
 - Within about 1.5 m of the tablet in a quiet room, the built-in mics are fine. Farther away, or with fan
-  noise, plug a USB-C lavalier or a wireless receiver (DJI Mic, Rode Wireless) into the tablet.
+  noise, plug a USB-C lavalier or a wireless receiver (DJI Mic, Rode Wireless) into the tablet and pick
+  it in Settings → Microphone.
 - On a 70/30 beamsplitter, set brightness to about 75–85%. Black pixels stay invisible on the glass.
-- Set **Eye-Line Height** (tune icon) so the red markers sit level with the lens.
+- Set **Eye-line height** (tune icon in the prompter) so the red markers sit level with the lens.
 
 ## Project layout
 
 ```
 app/src/main/java/com/beamprompter/
   MainActivity.kt                 permissions, fullscreen, keep screen on
+  data/ScriptLibrary.kt           projects and scripts, saved as JSON
+  data/PrompterSettings.kt        every display, playback, mic and update setting
   engine/VoiceSyncAligner.kt      matches what was heard to the script (fuzzy, windowed)
   engine/OfflineSpeechEngine.kt   microphone → sherpa-onnx streaming recognizer
-  ui/TeleprompterViewModel.kt     state, voice/manual sync, countdown
-  ui/TeleprompterScreen.kt        editor, mirrored prompter, HUD, settings
-  ui/PrompterPrefs.kt             remembers script and rig settings
-scripts/fetch-deps.sh             downloads the AAR and model (both git-ignored)
-.github/workflows/build-apk.yml   cloud build
+  engine/SpeechModels.kt          model catalog and one-time download
+  engine/MicDevices.kt            lists microphones
+  update/GitHubReleases.kt        reads the private repo's releases with the token
+  update/AppUpdater.kt            downloads and installs new builds
+  ui/AppViewModel.kt              app state, voice/fixed-speed sync, countdown
+  ui/LibraryScreen.kt             projects, scripts, editor
+  ui/PrompterScreen.kt            mirrored prompter, HUD, settings panel
+  ui/SettingsContent.kt           settings sections and the Settings screen
+scripts/fetch-deps.sh             downloads the AAR (git-ignored)
+scripts/fetch-model.sh            downloads a speech model
+.github/workflows/build-apk.yml   cloud build, model publishing
 ```
 
 Created in [T3 Code](https://t3.codes).

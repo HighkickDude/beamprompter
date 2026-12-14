@@ -1,11 +1,15 @@
 package com.beamprompter.engine
 
 import android.annotation.SuppressLint
-import android.content.res.AssetManager
+import android.content.Context
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.Build
 import android.os.SystemClock
+import com.beamprompter.engine.MicDevices.Companion.isBluetooth
 import com.k2fsa.sherpa.onnx.EndpointConfig
 import com.k2fsa.sherpa.onnx.EndpointRule
 import com.k2fsa.sherpa.onnx.FeatureConfig
@@ -24,7 +28,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.util.Properties
 import kotlin.math.sqrt
 
 data class SpeechUpdate(
@@ -35,60 +38,62 @@ data class SpeechUpdate(
     val realTimeFactor: Float
 )
 
-/** Describes the bundled model, from assets/model/model.properties (written by scripts/fetch-deps.sh). */
-data class ModelInfo(val label: String, val modelType: String)
+/** Which microphone to record from and how Android should process it. */
+data class MicSelection(val device: AudioDeviceInfo?, val audioSource: Int)
 
 /**
- * Streams 16 kHz mono audio from the microphone (or a USB-C / wireless lavalier) into a streaming
- * transducer running fully on-device through sherpa-onnx.
+ * Streams 16 kHz mono audio from the chosen microphone into a streaming transducer running fully
+ * on-device through sherpa-onnx.
  *
  * Each listening session runs in its own coroutine and only ever stops itself, so stopping and
  * immediately restarting (for example when switching sync modes) can't cancel the new session.
  */
-class OfflineSpeechEngine(private val assetManager: AssetManager) {
+class OfflineSpeechEngine(private val context: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val sessionLock = Mutex()
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
     @Volatile private var recognizer: OnlineRecognizer? = null
     @Volatile private var recordingJob: Job? = null
 
-    var modelInfo: ModelInfo? = null
+    var loaded: ModelLocation? = null
         private set
 
     companion object {
         private const val SAMPLE_RATE = 16000
         private const val CHUNK_SAMPLES = 1600 // 100 ms
-        private const val MODEL_DIR = "model"
         private const val NUM_THREADS = 4 // the four fastest cores on the Snapdragon 8 Gen 1
     }
 
-    suspend fun initialize(): Result<ModelInfo> = withContext(Dispatchers.IO) {
+    /** Loads [location], replacing any model loaded before. */
+    suspend fun load(location: ModelLocation): Result<ModelLocation> = withContext(Dispatchers.IO) {
         runCatching {
-            modelInfo?.let { if (recognizer != null) return@runCatching it }
+            if (loaded == location && recognizer != null) return@runCatching location
 
-            val props = Properties().apply {
-                assetManager.open("$MODEL_DIR/model.properties").use { load(it) }
+            recordingJob?.cancelAndJoin()
+            recognizer?.release()
+            recognizer = null
+            loaded = null
+
+            val (prefix, assets) = when (location) {
+                is ModelLocation.Bundled -> "model" to context.assets
+                is ModelLocation.Downloaded -> location.dir.absolutePath to null
             }
-            val info = ModelInfo(
-                label = props.getProperty("label", "Offline speech model"),
-                modelType = props.getProperty("modelType", "")
-            )
-
             val config = OnlineRecognizerConfig(
                 // The feature settings of NeMo models (Nemotron) are read from the model itself.
                 featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
                 modelConfig = OnlineModelConfig(
                     transducer = OnlineTransducerModelConfig(
-                        encoder = "$MODEL_DIR/encoder.onnx",
-                        decoder = "$MODEL_DIR/decoder.onnx",
-                        joiner = "$MODEL_DIR/joiner.onnx"
+                        encoder = "$prefix/encoder.onnx",
+                        decoder = "$prefix/decoder.onnx",
+                        joiner = "$prefix/joiner.onnx"
                     ),
-                    tokens = "$MODEL_DIR/tokens.txt",
+                    tokens = "$prefix/tokens.txt",
                     numThreads = NUM_THREADS,
                     debug = false,
                     provider = "cpu",
-                    modelType = info.modelType
+                    modelType = location.modelType
                 ),
                 decodingMethod = "greedy_search",
                 enableEndpoint = true,
@@ -99,58 +104,80 @@ class OfflineSpeechEngine(private val assetManager: AssetManager) {
                 )
             )
 
-            recognizer = OnlineRecognizer(assetManager = assetManager, config = config)
-            modelInfo = info
-            info
+            recognizer = OnlineRecognizer(assetManager = assets, config = config)
+            loaded = location
+            location
         }
     }
 
-    val isListening: Boolean get() = recordingJob?.isActive == true
+    val isReady: Boolean get() = recognizer != null
 
-    @SuppressLint("MissingPermission")
-    fun startListening(onUpdate: (SpeechUpdate) -> Unit, onError: (String) -> Unit) {
+    /** Recognizes speech from [mic] and reports the running transcript. */
+    fun startListening(mic: MicSelection, onUpdate: (SpeechUpdate) -> Unit, onError: (String) -> Unit) {
         val activeRecognizer = recognizer ?: run {
-            onError("The speech model hasn't finished loading yet.")
+            onError("The speech model isn't loaded yet.")
             return
         }
+        launchSession(mic, activeRecognizer, onUpdate, onError)
+    }
+
+    /** Only measures the input level, to check a microphone without starting a take. */
+    fun startMicTest(mic: MicSelection, onLevel: (Float) -> Unit, onError: (String) -> Unit) {
+        launchSession(mic, null, { onLevel(it.rmsLevel) }, onError)
+    }
+
+    private fun launchSession(
+        mic: MicSelection,
+        activeRecognizer: OnlineRecognizer?,
+        onUpdate: (SpeechUpdate) -> Unit,
+        onError: (String) -> Unit
+    ) {
         val previous = recordingJob
         recordingJob = scope.launch(Dispatchers.IO) {
             // Wait for any earlier session to release the microphone first.
             previous?.cancelAndJoin()
             sessionLock.withLock {
-                runSession(activeRecognizer, onUpdate, onError)
+                runSession(mic, activeRecognizer, onUpdate, onError)
             }
         }
     }
 
     @SuppressLint("MissingPermission")
     private suspend fun runSession(
-        activeRecognizer: OnlineRecognizer,
+        mic: MicSelection,
+        activeRecognizer: OnlineRecognizer?,
         onUpdate: (SpeechUpdate) -> Unit,
         onError: (String) -> Unit
     ) = withContext(Dispatchers.IO) {
+        val bluetooth = mic.device?.isBluetooth() == true
+        if (bluetooth) routeBluetooth(mic.device!!)
+
         val minBufferBytes = AudioRecord.getMinBufferSize(
             SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
         )
         val audioRecord = try {
             AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                // Bluetooth headset mics only carry audio on the call path.
+                if (bluetooth) MediaRecorder.AudioSource.VOICE_COMMUNICATION else mic.audioSource,
                 SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
                 maxOf(minBufferBytes, CHUNK_SAMPLES * 2 * 8)
             )
         } catch (e: Exception) {
+            if (bluetooth) unrouteBluetooth()
             onError("Couldn't open the microphone: ${e.message}")
             return@withContext
         }
         if (audioRecord.state != AudioRecord.STATE_INITIALIZED) {
             audioRecord.release()
-            onError("Couldn't open the microphone.")
+            if (bluetooth) unrouteBluetooth()
+            onError("Couldn't open the microphone. Try another one in Settings → Microphone.")
             return@withContext
         }
+        mic.device?.let { audioRecord.setPreferredDevice(it) }
 
-        val stream = activeRecognizer.createStream()
+        val stream = activeRecognizer?.createStream()
         val shortBuffer = ShortArray(CHUNK_SAMPLES)
         val floatBuffer = FloatArray(CHUNK_SAMPLES)
         var lastText = ""
@@ -169,6 +196,11 @@ class OfflineSpeechEngine(private val assetManager: AssetManager) {
                     sumSq += s * s
                 }
                 val rms = (sqrt(sumSq / read).toFloat() * 4.5f).coerceIn(0f, 1f)
+
+                if (activeRecognizer == null || stream == null) {
+                    onUpdate(SpeechUpdate("", false, rms, 0f))
+                    continue
+                }
                 val samples = if (read == floatBuffer.size) floatBuffer else floatBuffer.copyOf(read)
 
                 val started = SystemClock.elapsedRealtimeNanos()
@@ -196,7 +228,35 @@ class OfflineSpeechEngine(private val assetManager: AssetManager) {
         } finally {
             runCatching { audioRecord.stop() }
             audioRecord.release()
-            stream.release()
+            stream?.release()
+            if (bluetooth) unrouteBluetooth()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun routeBluetooth(device: AudioDeviceInfo) {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val target = audioManager.availableCommunicationDevices.firstOrNull {
+                    it.type == device.type && it.productName == device.productName
+                } ?: audioManager.availableCommunicationDevices.firstOrNull { it.isBluetooth() }
+                target?.let { audioManager.setCommunicationDevice(it) }
+            } else {
+                audioManager.startBluetoothSco()
+                audioManager.isBluetoothScoOn = true
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun unrouteBluetooth() {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                audioManager.clearCommunicationDevice()
+            } else {
+                audioManager.isBluetoothScoOn = false
+                audioManager.stopBluetoothSco()
+            }
         }
     }
 

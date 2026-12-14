@@ -16,3 +16,6 @@ app/src/main/assets/model/
 # OS
 .DS_Store
 Thumbs.db
+
+# Signing key for updates: never commit. Back it up; builds signed with another key can't update the app.
+keystore/

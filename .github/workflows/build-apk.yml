@@ -4,26 +4,49 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      model:
-        description: Offline speech model to bundle
-        type: choice
-        default: nemotron-en-0.6b-160ms
-        options:
-          - nemotron-en-0.6b-160ms
-          - zipformer-en-fp32
 
 permissions:
-  contents: write # lets the build publish the APK on the Releases page
+  contents: write # lets the build publish the APK and speech models on the Releases page
 
 env:
   SHERPA_VERSION: "2.0.4"
-  MODEL: ${{ inputs.model || 'nemotron-en-0.6b-160ms' }}
 
 jobs:
+  # Each speech model is published once as a "model-<id>" release. The app downloads it on first
+  # run and keeps it, so app updates stay small.
+  models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Publish missing speech models
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for model in nemotron-en-0.6b-160ms zipformer-en-fp32; do
+            if gh release view "model-$model" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+              echo "model-$model is already published."
+              continue
+            fi
+            bash scripts/fetch-model.sh "$model" "out/$model"
+            gh release create "model-$model" \
+              out/$model/encoder.onnx out/$model/decoder.onnx out/$model/joiner.onnx out/$model/tokens.txt \
+              --repo "${{ github.repository }}" \
+              --target "${{ github.sha }}" \
+              --title "Speech model: $model" \
+              --notes "Downloaded by BeamPrompter itself (Settings → Speech model). Not an app build." \
+              --prerelease \
+              --latest=false
+            rm -rf "out/$model"
+          done
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      BUILD_NUMBER: ${{ github.run_number }}
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -37,41 +60,48 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Cache speech model and sherpa-onnx
+      - name: Cache sherpa-onnx
         uses: actions/cache@v4
         with:
-          path: |
-            app/libs
-            app/src/main/assets/model
-          key: deps-${{ env.SHERPA_VERSION }}-${{ env.MODEL }}-${{ hashFiles('scripts/fetch-deps.sh') }}
+          path: app/libs
+          key: sherpa-${{ env.SHERPA_VERSION }}
 
-      - name: Fetch sherpa-onnx and the speech model
-        run: bash scripts/fetch-deps.sh "$MODEL"
+      - name: Fetch sherpa-onnx
+        run: bash scripts/fetch-deps.sh
 
-      - name: Run aligner tests
-        run: ./gradlew testDebugUnitTest --no-daemon
+      # Every build is signed with the same key, so new builds install over old ones as updates.
+      - name: Set up signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.BEAM_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::warning::No BEAM_KEYSTORE_BASE64 secret; this build can't update an installed one."
+            exit 0
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/beam.jks"
+          echo "BEAM_KEYSTORE_FILE=$RUNNER_TEMP/beam.jks" >> "$GITHUB_ENV"
 
-      - name: Build debug APK
-        run: ./gradlew assembleDebug --no-daemon
+      - name: Run unit tests
+        run: ./gradlew testReleaseUnitTest --no-daemon
+
+      - name: Build APK
+        env:
+          BEAM_KEYSTORE_PASSWORD: ${{ secrets.BEAM_KEYSTORE_PASSWORD }}
+          BEAM_KEY_ALIAS: ${{ secrets.BEAM_KEY_ALIAS }}
+        run: ./gradlew assembleRelease --no-daemon
 
       - name: Name the APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk "BeamPrompter-${MODEL}.apk"
+        run: cp app/build/outputs/apk/release/app-release.apk "BeamPrompter-build-${BUILD_NUMBER}.apk"
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: BeamPrompter-APK-${{ env.MODEL }}
-          path: BeamPrompter-${{ env.MODEL }}.apk
-          compression-level: 0
-
-      # Releases show up fine in a tablet browser and download as a plain .apk (no zip).
+      # Releases show up fine in a tablet browser and download as a plain .apk (no zip). The app's
+      # updater looks for the newest build-N release.
       - name: Publish to Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "build-${{ github.run_number }}" "BeamPrompter-${MODEL}.apk" \
+          gh release create "build-${BUILD_NUMBER}" "BeamPrompter-build-${BUILD_NUMBER}.apk" \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
-            --title "BeamPrompter build ${{ github.run_number }} (${MODEL})" \
-            --notes "On the tablet: tap the .apk below to download it, then open it from My Files → Downloads to install." \
+            --title "BeamPrompter build ${BUILD_NUMBER}" \
+            --notes "Installed BeamPrompter updates itself (Settings → Updates). For a first install: tap the .apk below, then open it from My Files → Downloads." \
             --latest
