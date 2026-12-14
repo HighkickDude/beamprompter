@@ -1,0 +1,146 @@
+{
+  "comment": "Speech models BeamPrompter offers. The cloud build publishes each one once as a model-<id> release (files renamed to encoder.onnx, decoder.onnx, joiner.onnx, tokens.txt) and the app downloads it from there. 'files' maps those names to the files inside the sherpa-onnx package.",
+  "models": [
+    {
+      "id": "kroko-en",
+      "label": "Kroko English",
+      "languages": "English",
+      "tier": "light",
+      "sizeMb": 72,
+      "summary": "Small and quick. A good choice for phones.",
+      "modelType": "zipformer2",
+      "package": "sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06",
+      "files": {"encoder.onnx": "encoder.onnx", "decoder.onnx": "decoder.onnx", "joiner.onnx": "joiner.onnx", "tokens.txt": "tokens.txt"}
+    },
+    {
+      "id": "kroko-de",
+      "label": "Kroko Deutsch",
+      "languages": "German",
+      "tier": "light",
+      "sizeMb": 72,
+      "summary": "Small and quick. A good choice for phones.",
+      "modelType": "zipformer2",
+      "package": "sherpa-onnx-streaming-zipformer-de-kroko-2025-08-06",
+      "files": {"encoder.onnx": "encoder.onnx", "decoder.onnx": "decoder.onnx", "joiner.onnx": "joiner.onnx", "tokens.txt": "tokens.txt"}
+    },
+    {
+      "id": "kroko-fr",
+      "label": "Kroko Français",
+      "languages": "French",
+      "tier": "light",
+      "sizeMb": 72,
+      "summary": "Small and quick. A good choice for phones.",
+      "modelType": "zipformer2",
+      "package": "sherpa-onnx-streaming-zipformer-fr-kroko-2025-08-06",
+      "files": {"encoder.onnx": "encoder.onnx", "decoder.onnx": "decoder.onnx", "joiner.onnx": "joiner.onnx", "tokens.txt": "tokens.txt"}
+    },
+    {
+      "id": "kroko-es",
+      "label": "Kroko Español",
+      "languages": "Spanish",
+      "tier": "light",
+      "sizeMb": 156,
+      "summary": "Quick, runs well on most phones.",
+      "modelType": "zipformer2",
+      "package": "sherpa-onnx-streaming-zipformer-es-kroko-2025-08-06",
+      "files": {"encoder.onnx": "encoder.onnx", "decoder.onnx": "decoder.onnx", "joiner.onnx": "joiner.onnx", "tokens.txt": "tokens.txt"}
+    },
+    {
+      "id": "vosk-ru-small",
+      "label": "Vosk Русский (small)",
+      "languages": "Russian",
+      "tier": "light",
+      "sizeMb": 30,
+      "summary": "Tiny and quick. Runs on almost any phone.",
+      "modelType": "zipformer2",
+      "package": "sherpa-onnx-streaming-zipformer-small-ru-vosk-int8-2025-08-16",
+      "files": {"encoder.onnx": "encoder.int8.onnx", "decoder.onnx": "decoder.onnx", "joiner.onnx": "joiner.int8.onnx", "tokens.txt": "tokens.txt"}
+    },
+    {
+      "id": "fastconformer-en",
+      "label": "Fast Conformer English",
+      "languages": "English",
+      "tier": "balanced",
+      "sizeMb": 136,
+      "summary": "NVIDIA's compact streaming model. More accurate than Kroko, still light.",
+      "modelType": "",
+      "package": "sherpa-onnx-nemo-streaming-fast-conformer-transducer-en-80ms-int8",
+      "files": {"encoder.onnx": "encoder.int8.onnx", "decoder.onnx": "decoder.int8.onnx", "joiner.onnx": "joiner.int8.onnx", "tokens.txt": "tokens.txt"}
+    },
+    {
+      "id": "zipformer-en-fp32",
+      "label": "Zipformer English",
+      "languages": "English",
+      "tier": "balanced",
+      "sizeMb": 290,
+      "summary": "Trained on audiobooks, so best with clear, read-aloud speech.",
+      "modelType": "zipformer2",
+      "package": "sherpa-onnx-streaming-zipformer-en-2023-06-26",
+      "files": {"encoder.onnx": "encoder-epoch-99-avg-1-chunk-16-left-128.onnx", "decoder.onnx": "decoder-epoch-99-avg-1-chunk-16-left-128.onnx", "joiner.onnx": "joiner-epoch-99-avg-1-chunk-16-left-128.onnx", "tokens.txt": "tokens.txt"}
+    },
+    {
+      "id": "zipformer-zh",
+      "label": "Zipformer 中文",
+      "languages": "Chinese (Mandarin)",
+      "tier": "balanced",
+      "sizeMb": 167,
+      "summary": "Mandarin speech, trained on a large Chinese dataset.",
+      "modelType": "zipformer2",
+      "package": "sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30",
+      "files": {"encoder.onnx": "encoder.int8.onnx", "decoder.onnx": "decoder.onnx", "joiner.onnx": "joiner.int8.onnx", "tokens.txt": "tokens.txt"}
+    },
+    {
+      "id": "zipformer-ko",
+      "label": "Zipformer 한국어",
+      "languages": "Korean",
+      "tier": "balanced",
+      "sizeMb": 139,
+      "summary": "Korean speech.",
+      "modelType": "zipformer",
+      "package": "sherpa-onnx-streaming-zipformer-korean-2024-06-16",
+      "files": {"encoder.onnx": "encoder-epoch-99-avg-1.int8.onnx", "decoder.onnx": "decoder-epoch-99-avg-1.onnx", "joiner.onnx": "joiner-epoch-99-avg-1.int8.onnx", "tokens.txt": "tokens.txt"}
+    },
+    {
+      "id": "zipformer-multi8",
+      "label": "Zipformer Multilingual",
+      "languages": "Arabic, Chinese, English, Indonesian, Japanese, Russian, Thai, Vietnamese",
+      "tier": "balanced",
+      "sizeMb": 338,
+      "summary": "Eight languages in one model; recognizes whichever you speak.",
+      "modelType": "zipformer2",
+      "package": "sherpa-onnx-streaming-zipformer-ar_en_id_ja_ru_th_vi_zh-2025-02-10",
+      "files": {"encoder.onnx": "encoder-epoch-75-avg-11-chunk-16-left-128.int8.onnx", "decoder.onnx": "decoder-epoch-75-avg-11-chunk-16-left-128.onnx", "joiner.onnx": "joiner-epoch-75-avg-11-chunk-16-left-128.int8.onnx", "tokens.txt": "tokens.txt"}
+    },
+    {
+      "id": "nemotron-en-0.6b-160ms",
+      "label": "Nemotron English",
+      "languages": "English",
+      "tier": "heavy",
+      "sizeMb": 662,
+      "summary": "NVIDIA's large streaming model. The most accurate English option.",
+      "modelType": "",
+      "package": "sherpa-onnx-nemotron-speech-streaming-en-0.6b-160ms-int8-2026-04-25",
+      "files": {"encoder.onnx": "encoder.int8.onnx", "decoder.onnx": "decoder.int8.onnx", "joiner.onnx": "joiner.int8.onnx", "tokens.txt": "tokens.txt"}
+    },
+    {
+      "id": "nemotron-3.5-multi-160ms",
+      "label": "Nemotron 3.5 Multilingual",
+      "languages": "28 languages, including English, Spanish, French, German, Italian, Portuguese, Dutch, Polish, Russian, Ukrainian, Turkish, Arabic, Hindi, Japanese, Korean and Chinese",
+      "tier": "heavy",
+      "sizeMb": 670,
+      "summary": "NVIDIA's large multilingual model. Detects the language, or set it below for best results.",
+      "modelType": "",
+      "package": "sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-160ms-int8-2026-06-11",
+      "files": {"encoder.onnx": "encoder.int8.onnx", "decoder.onnx": "decoder.int8.onnx", "joiner.onnx": "joiner.int8.onnx", "tokens.txt": "tokens.txt"},
+      "languageOptions": [
+        ["auto", "Detect automatically"],
+        ["en", "English"], ["es", "Spanish"], ["fr", "French"], ["de", "German"], ["it", "Italian"],
+        ["pt", "Portuguese"], ["nl", "Dutch"], ["tr", "Turkish"], ["ru", "Russian"], ["uk", "Ukrainian"],
+        ["ar", "Arabic"], ["hi", "Hindi"], ["ja", "Japanese"], ["ko", "Korean"], ["vi", "Vietnamese"],
+        ["pl", "Polish"], ["sv", "Swedish"], ["cs", "Czech"], ["nb", "Norwegian"], ["da", "Danish"],
+        ["bg", "Bulgarian"], ["fi", "Finnish"], ["hr", "Croatian"], ["sk", "Slovak"], ["zh", "Chinese (Mandarin)"],
+        ["hu", "Hungarian"], ["ro", "Romanian"], ["et", "Estonian"]
+      ]
+    }
+  ]
+}

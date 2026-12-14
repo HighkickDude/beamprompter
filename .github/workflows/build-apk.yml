@@ -12,35 +12,58 @@ env:
   SHERPA_VERSION: "2.0.4"
 
 jobs:
-  # Each speech model is published once as a "model-<id>" release. The app downloads it on first
-  # run and keeps it, so app updates stay small.
-  models:
+  # Each speech model in app/src/main/assets/models.json is published once as a "model-<id>"
+  # release. The app downloads the one the user picks and keeps it, so app updates stay small.
+  list-models:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    outputs:
+      missing: ${{ steps.missing.outputs.models }}
     steps:
       - name: Check out
         uses: actions/checkout@v4
 
-      - name: Publish missing speech models
+      - name: Find models not yet published
+        id: missing
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for model in nemotron-en-0.6b-160ms zipformer-en-fp32; do
-            if gh release view "model-$model" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-              echo "model-$model is already published."
-              continue
-            fi
-            bash scripts/fetch-model.sh "$model" "out/$model"
-            gh release create "model-$model" \
-              out/$model/encoder.onnx out/$model/decoder.onnx out/$model/joiner.onnx out/$model/tokens.txt \
-              --repo "${{ github.repository }}" \
-              --target "${{ github.sha }}" \
-              --title "Speech model: $model" \
-              --notes "Downloaded by BeamPrompter itself (Settings → Speech model). Not an app build." \
-              --prerelease \
-              --latest=false
-            rm -rf "out/$model"
-          done
+          published="$(gh release list --repo "${{ github.repository }}" --limit 200 --json tagName --jq '.[].tagName')"
+          missing="$(bash scripts/fetch-model.sh --list | python3 -c '
+          import json, sys
+          published = set(sys.argv[1].split())
+          print(json.dumps([m for m in json.load(sys.stdin) if "model-" + m not in published]))
+          ' "$published")"
+          echo "Missing: $missing"
+          echo "models=$missing" >> "$GITHUB_OUTPUT"
+
+  models:
+    needs: list-models
+    if: needs.list-models.outputs.missing != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        model: ${{ fromJSON(needs.list-models.outputs.missing) }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Publish ${{ matrix.model }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODEL: ${{ matrix.model }}
+        run: |
+          bash scripts/fetch-model.sh "$MODEL" "out/$MODEL"
+          gh release create "model-$MODEL" \
+            out/$MODEL/encoder.onnx out/$MODEL/decoder.onnx out/$MODEL/joiner.onnx out/$MODEL/tokens.txt \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "Speech model: $MODEL" \
+            --notes "Downloaded by BeamPrompter itself (Settings → Speech model). Not an app build." \
+            --prerelease \
+            --latest=false
 
   build:
     runs-on: ubuntu-latest

@@ -1,6 +1,8 @@
 package com.beamprompter.ui
 
+import android.app.ActivityManager
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.media.AudioDeviceCallback
 import androidx.lifecycle.AndroidViewModel
@@ -78,6 +80,9 @@ data class UiState(
     val mics: List<MicOption> = emptyList(),
     val micTestLevel: Float? = null,
 
+    /** Total memory of this device, to flag models that may be too heavy for it. */
+    val deviceRamGb: Float = 8f,
+
     // Updates
     val update: UpdateState = UpdateState.Idle,
     val currentBuild: Int = BuildConfig.VERSION_CODE,
@@ -90,6 +95,12 @@ data class UiState(
     val activeModel: ModelSpec get() = ModelCatalog.byId(settings.activeModelId)
     val activeModelState: ModelState? get() = models[activeModel.id]
     val hasToken: Boolean get() = settings.githubToken.isNotBlank()
+
+    /** A fresh install where no speech model has been picked yet. */
+    val needsModelChoice: Boolean
+        get() = settings.activeModelId.isBlank() && !engine.ready && !engine.loading &&
+            models[ModelCatalog.LEGACY_DEFAULT_ID] !is ModelState.Installed &&
+            models[ModelCatalog.LEGACY_DEFAULT_ID] !is ModelState.Downloading
 }
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -97,7 +108,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val settingsStore = SettingsStore(app)
     private val library = ScriptLibrary(File(app.filesDir, "library.json"), viewModelScope)
     private val github = GitHubReleases(BuildConfig.GITHUB_REPO) { settingsStore.settings.value.githubToken }
-    private val models = SpeechModels(app, github)
+    private val models = run {
+        ModelCatalog.load(app)
+        SpeechModels(app, github)
+    }
     private val updater = AppUpdater(app, github, BuildConfig.VERSION_CODE).also { AppUpdater.instance = it }
     private val micDevices = MicDevices(app)
     private val engine = OfflineSpeechEngine(app)
@@ -135,7 +149,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         refreshMics()
         micCallback = micDevices.watch { refreshMics() }
-        _ui.update { it.copy(canInstallUpdates = updater.canInstall()) }
+        val memory = ActivityManager.MemoryInfo().also {
+            (app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(it)
+        }
+        _ui.update { it.copy(canInstallUpdates = updater.canInstall(), deviceRamGb = memory.totalMem / 1e9f) }
 
         prepareSpeechModel()
         if (settings.hasTokenAndAutoCheck()) checkForUpdates(auto = true)
@@ -208,7 +225,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             startPrompting(withCountdown = false)
             return
         }
-        val micChanged = before.micDeviceId != after.micDeviceId || before.audioSource != after.audioSource
+        val micChanged = before.micDeviceId != after.micDeviceId || before.audioSource != after.audioSource ||
+            before.recognitionLanguage != after.recognitionLanguage
         if (micChanged) {
             val state = _ui.value
             if (state.isRunning && after.syncMode == SyncMode.VOICE_SYNC) startListening()
@@ -272,6 +290,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val location = models.locate(spec.id)
         when {
             location != null -> loadModel(location)
+            // A fresh install waits for the user to pick a model for their language and device.
+            settings.activeModelId.isBlank() -> _ui.update { it.copy(engine = EngineStatus()) }
             settings.githubToken.isNotBlank() -> downloadModel(spec)
             else -> _ui.update { it.copy(engine = EngineStatus()) }
         }
@@ -365,15 +385,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /* App lifecycle                                                                            */
     /* ---------------------------------------------------------------------------------------- */
 
+    /** Updates are checked once per app start (in init); coming back to the app only installs a ready one. */
     fun onForeground() {
         refreshMics()
         _ui.update { it.copy(canInstallUpdates = updater.canInstall()) }
-        val stale = System.currentTimeMillis() - updater.lastCheckedAt > 15 * 60_000L
-        if (settings.hasTokenAndAutoCheck() && stale && _ui.value.screen != Screen.PROMPTER) {
-            checkForUpdates(auto = true)
-        } else {
-            maybeAutoInstall()
-        }
+        maybeAutoInstall()
     }
 
     fun onBackground() {
@@ -504,8 +520,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
             return
         }
+        val spec = ModelCatalog.byId(settings.activeModelId)
+        val language = settings.recognitionLanguage.takeIf {
+            spec.languageOptions.isNotEmpty() && it != "auto" && spec.languageOptions.any { o -> o.code == it }
+        }
         engine.startListening(
             micSelection(),
+            language,
             onUpdate = onUpdate@{ update ->
                 // A last chunk can still arrive just after Stop; ignore it.
                 if (!_ui.value.isRunning) return@onUpdate

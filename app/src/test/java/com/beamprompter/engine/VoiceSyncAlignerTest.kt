@@ -78,4 +78,53 @@ class VoiceSyncAlignerTest {
         aligner.jumpToWord(target)
         assertEquals(indexOf("breath"), speak("PAUSE TO CATCH YOUR BREATH"))
     }
+
+    /* Cues and other languages */
+
+    private fun words(text: String) = VoiceSyncAligner.tokenize(text).map { it.normalized }
+
+    @Test
+    fun bracketedCuesAreNotWordsToFollow() {
+        val text = "[CONVERSATIONAL, DIRECT] Most people try to copy a style.[COUNT 1-2-3 ON FINGERS] They steal the font."
+        assertEquals(
+            listOf("most", "people", "try", "to", "copy", "a", "style", "they", "steal", "the", "font"),
+            words(text)
+        )
+        val cued = VoiceSyncAligner()
+        val cuedTokens = cued.loadScript(text)
+        listOf("MOST PEOPLE TRY TO COPY A STYLE", "THEY STEAL THE FONT").forEach { utterance ->
+            val said = mutableListOf<String>()
+            utterance.split(" ").forEach { said += it; cued.onTranscriptUpdate(said.joinToString(" "), false) }
+            cued.onTranscriptUpdate(said.joinToString(" "), true)
+        }
+        assertEquals("font", cuedTokens[cued.cursor].normalized)
+    }
+
+    @Test
+    fun cueRangesCoverTheBrackets() {
+        val text = "Hi [SMILE] there [unclosed"
+        assertEquals(listOf(3..9), ScriptMarkup.cueRanges(text))
+    }
+
+    @Test
+    fun accentsAndOtherAlphabetsAreKept() {
+        assertEquals(listOf("fur", "uber", "cafe", "dont"), words("Für Über café don't"))
+        assertEquals(listOf("привет", "мир"), words("Привет, мир!"))
+        assertEquals(listOf("नमसत", "दनय"), words("नमस्ते दुनिया"))
+    }
+
+    @Test
+    fun unspacedScriptsAreMatchedPerCharacter() {
+        assertEquals(listOf("今", "天", "很", "好"), words("今天很好。"))
+        assertEquals(listOf("こ", "ん", "に", "ち", "は"), words("こんにちは"))
+    }
+
+    @Test
+    fun followsAChineseScript() {
+        val zh = VoiceSyncAligner()
+        val zhTokens = zh.loadScript("大家好，欢迎来到我的频道。今天我们来聊一聊提词器。")
+        zh.onTranscriptUpdate("大家好欢迎来到", false)
+        zh.onTranscriptUpdate("大家好欢迎来到我的频道", true)
+        assertEquals("道", zhTokens[zh.cursor].normalized)
+    }
 }

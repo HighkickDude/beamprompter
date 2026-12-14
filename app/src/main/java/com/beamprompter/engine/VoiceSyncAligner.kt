@@ -1,5 +1,6 @@
 package com.beamprompter.engine
 
+import java.text.Normalizer
 import kotlin.math.max
 import kotlin.math.min
 
@@ -9,6 +10,13 @@ data class ScriptToken(
     val rawStart: Int,
     val rawEnd: Int
 )
+
+/** Stage directions written in square brackets, like [SMILE] or [PAUSE]: shown, but not spoken. */
+object ScriptMarkup {
+    private val CUE = Regex("\\[[^\\[\\]]*\\]")
+
+    fun cueRanges(text: String): List<IntRange> = CUE.findAll(text).map { it.range }.toList()
+}
 
 /**
  * Follows the speaker through the script.
@@ -28,8 +36,15 @@ class VoiceSyncAligner {
     private var currentCursor: Int = 0
 
     companion object {
-        private val WORD_REGEX = Regex("[\\p{L}\\p{N}]+(?:'[\\p{L}\\p{N}]+)?")
-        private val CLEAN_REGEX = Regex("[^a-z0-9]")
+        // Scripts written without spaces between words (Chinese, Japanese, Thai, Lao, Khmer, Myanmar)
+        // are matched character by character; everything else word by word.
+        private val UNSPACED_SCRIPTS = setOf(
+            Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA,
+            Character.UnicodeScript.THAI, Character.UnicodeScript.LAO, Character.UnicodeScript.KHMER,
+            Character.UnicodeScript.MYANMAR
+        )
+        private val MARKS = Regex("\\p{M}+")
+        private val CLEAN_REGEX = Regex("[^\\p{L}\\p{N}]")
 
         // Common short words get a low weight so a lone "the" never causes a jump.
         private val STOP_WORDS = setOf(
@@ -43,18 +58,70 @@ class VoiceSyncAligner {
         private const val MAX_HISTORY = 12
         private const val MATCH_CONTEXT_WORDS = 4
 
+        /** Splits a script into words to follow, skipping [bracketed cues]. */
         fun tokenize(rawText: String): List<ScriptToken> {
+            val cues = ScriptMarkup.cueRanges(rawText)
+            var cueIndex = 0
             val tokens = mutableListOf<ScriptToken>()
-            WORD_REGEX.findAll(rawText).forEach { match ->
-                val norm = normalize(match.value)
+            for (word in splitWords(rawText)) {
+                val start = word.first
+                while (cueIndex < cues.size && cues[cueIndex].last < start) cueIndex++
+                if (cueIndex < cues.size && start in cues[cueIndex]) continue
+                val norm = normalize(rawText.substring(word))
                 if (norm.isNotEmpty()) {
-                    tokens.add(ScriptToken(tokens.size, norm, match.range.first, match.range.last + 1))
+                    tokens.add(ScriptToken(tokens.size, norm, start, word.last + 1))
                 }
             }
             return tokens
         }
 
-        private fun normalize(word: String): String = CLEAN_REGEX.replace(word.lowercase(), "")
+        /** Character ranges of the words in [text]; each character of an unspaced script is its own word. */
+        fun splitWords(text: String): List<IntRange> {
+            val words = mutableListOf<IntRange>()
+            var i = 0
+            while (i < text.length) {
+                val cp = text.codePointAt(i)
+                val size = Character.charCount(cp)
+                when {
+                    !isWordChar(cp) -> i += size
+                    isUnspaced(cp) -> {
+                        words.add(i until i + size)
+                        i += size
+                    }
+                    else -> {
+                        val start = i
+                        while (i < text.length) {
+                            val c = text.codePointAt(i)
+                            if (isWordChar(c) && !isUnspaced(c)) {
+                                i += Character.charCount(c)
+                            } else if ((c == '\''.code || c == '’'.code) && i + 1 < text.length &&
+                                isWordChar(text.codePointAt(i + 1)) && !isUnspaced(text.codePointAt(i + 1))
+                            ) {
+                                i += 1 // an apostrophe inside a word: don't, l'homme
+                            } else break
+                        }
+                        words.add(start until i)
+                    }
+                }
+            }
+            return words
+        }
+
+        private fun isWordChar(cp: Int): Boolean = Character.isLetterOrDigit(cp) || when (Character.getType(cp)) {
+            Character.NON_SPACING_MARK.toInt(), Character.COMBINING_SPACING_MARK.toInt(), Character.ENCLOSING_MARK.toInt() -> true
+            else -> false
+        }
+
+        private fun isUnspaced(cp: Int) = Character.UnicodeScript.of(cp) in UNSPACED_SCRIPTS
+
+        /** Lower-case, without accents or punctuation, so "Café" and "cafe" match. */
+        fun normalize(word: String): String {
+            val decomposed = Normalizer.normalize(word.lowercase(), Normalizer.Form.NFD)
+            return CLEAN_REGEX.replace(MARKS.replace(decomposed, ""), "")
+        }
+
+        private fun isUnspacedChar(word: String) =
+            word.codePointCount(0, word.length) == 1 && isUnspaced(word.codePointAt(0))
     }
 
     val cursor: Int @Synchronized get() = currentCursor
@@ -167,13 +234,14 @@ class VoiceSyncAligner {
     }
 
     private fun weightForWord(word: String): Float = when {
+        isUnspacedChar(word) -> 1.0f // single characters repeat a lot, so it takes a few to move
         word in STOP_WORDS -> 1.2f
         word.length <= 3 -> 1.8f
         else -> 2.8f
     }
 
     private fun tokenizeRaw(text: String): List<String> =
-        WORD_REGEX.findAll(text).map { normalize(it.value) }.filter { it.isNotEmpty() }.toList()
+        splitWords(text).map { normalize(text.substring(it)) }.filter { it.isNotEmpty() }
 
     /** Normalized Levenshtein similarity in [0, 1]. */
     private fun wordSimilarity(a: String, b: String): Float {

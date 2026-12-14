@@ -11,38 +11,71 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
 import java.util.Properties
 
+enum class ModelTier(val title: String, val detail: String) {
+    LIGHT("Light", "Small downloads that run on almost any phone."),
+    BALANCED("Balanced", "Mid-range phones and tablets."),
+    HEAVY("Heavy", "Most accurate. Needs a fast tablet or a flagship phone.")
+}
+
+data class LanguageOption(val code: String, val label: String)
+
 data class ModelSpec(
     val id: String,
     val label: String,
+    val languages: String,
+    val tier: ModelTier,
     val summary: String,
     /** sherpa-onnx model type; empty lets sherpa-onnx read it from the model (NeMo models). */
     val modelType: String,
-    val approxSizeMb: Int
+    val approxSizeMb: Int,
+    /** For models that take a language hint (Nemotron 3.5). The first option is automatic detection. */
+    val languageOptions: List<LanguageOption> = emptyList()
 )
 
+/** The speech models on offer, read from assets/models.json (shared with scripts/fetch-model.sh). */
 object ModelCatalog {
-    val all = listOf(
-        ModelSpec(
-            id = "nemotron-en-0.6b-160ms",
-            label = "Nemotron 0.6B",
-            summary = "NVIDIA's streaming model. Most accurate on natural speech; needs a fast tablet.",
-            modelType = "",
-            approxSizeMb = 640
-        ),
-        ModelSpec(
-            id = "zipformer-en-fp32",
-            label = "Zipformer",
-            summary = "Lighter and faster. Trained on audiobooks, so less accurate on casual speech.",
-            modelType = "zipformer2",
-            approxSizeMb = 290
-        )
-    )
-    val default = all.first()
-    fun byId(id: String?): ModelSpec = all.firstOrNull { it.id == id } ?: default
+    /** Used when no model was ever chosen; the first builds downloaded this one without asking. */
+    const val LEGACY_DEFAULT_ID = "nemotron-en-0.6b-160ms"
+
+    @Volatile
+    var all: List<ModelSpec> = emptyList()
+        private set
+
+    fun load(context: Context) {
+        if (all.isNotEmpty()) return
+        all = parse(context.assets.open("models.json").bufferedReader().use { it.readText() })
+    }
+
+    fun parse(json: String): List<ModelSpec> {
+        val arr = JSONObject(json).getJSONArray("models")
+        return (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            val langs = o.optJSONArray("languageOptions")
+            ModelSpec(
+                id = o.getString("id"),
+                label = o.getString("label"),
+                languages = o.optString("languages"),
+                tier = ModelTier.valueOf(o.getString("tier").uppercase()),
+                summary = o.optString("summary"),
+                modelType = o.optString("modelType"),
+                approxSizeMb = o.optInt("sizeMb"),
+                languageOptions = if (langs == null) emptyList() else (0 until langs.length()).map { j ->
+                    val pair = langs.getJSONArray(j)
+                    LanguageOption(pair.getString(0), pair.getString(1))
+                }
+            )
+        }
+    }
+
+    fun find(id: String?): ModelSpec? = all.firstOrNull { it.id == id }
+
+    /** The chosen model, or the one early builds used when nothing was chosen. */
+    fun byId(id: String?): ModelSpec = find(id) ?: find(LEGACY_DEFAULT_ID) ?: all.first()
 
     /** The four files every model release has, under these names. */
     val FILES = listOf("encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt")
@@ -53,8 +86,12 @@ sealed interface ModelLocation {
     val label: String
     val modelType: String
 
-    data class Bundled(override val label: String, override val modelType: String) : ModelLocation
-    data class Downloaded(val spec: ModelSpec, val dir: File) : ModelLocation {
+    val spec: ModelSpec?
+
+    data class Bundled(override val label: String, override val modelType: String) : ModelLocation {
+        override val spec: ModelSpec? get() = null
+    }
+    data class Downloaded(override val spec: ModelSpec, val dir: File) : ModelLocation {
         override val label get() = spec.label
         override val modelType get() = spec.modelType
     }
@@ -96,6 +133,10 @@ class SpeechModels(private val context: Context, private val github: GitHubRelea
         if (isInstalled(spec)) return ModelLocation.Downloaded(spec, dirFor(spec))
         return bundled
     }
+
+    /** Disk space the downloaded models take, in MB. */
+    fun installedSizeMb(spec: ModelSpec): Int =
+        ((dirFor(spec).listFiles()?.sumOf { it.length() } ?: 0L) / 1_000_000).toInt()
 
     suspend fun download(spec: ModelSpec): Result<Unit> = withContext(Dispatchers.IO) {
         val ctx = currentCoroutineContext()

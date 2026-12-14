@@ -55,6 +55,8 @@ data class PrompterSettings(
     val highlightColor: Long = 0xFF38BDF8,
     val highlightStyle: HighlightStyle = HighlightStyle.COLOR,
     val readTextOpacity: Float = 0.35f,
+    /** Color of [bracketed cues], which are shown but never waited for. */
+    val cueColor: Long = 0xFFFBBF24,
 
     // Playback
     val syncMode: SyncMode = SyncMode.VOICE_SYNC,
@@ -69,6 +71,8 @@ data class PrompterSettings(
 
     // Speech model & updates
     val activeModelId: String = "",
+    /** Language hint for models that take one (Nemotron 3.5); "auto" detects it. */
+    val recognitionLanguage: String = "auto",
     val githubToken: String = "",
     val autoCheckUpdates: Boolean = true,
     val autoInstallUpdates: Boolean = true
@@ -94,6 +98,7 @@ object SettingsJson {
         put("highlightColor", s.highlightColor)
         put("highlightStyle", s.highlightStyle.name)
         put("readTextOpacity", s.readTextOpacity.toDouble())
+        put("cueColor", s.cueColor)
         put("syncMode", s.syncMode.name)
         put("manualWpm", s.manualWpm)
         put("countdownEnabled", s.countdownEnabled)
@@ -102,6 +107,7 @@ object SettingsJson {
         put("micDeviceId", s.micDeviceId)
         put("audioSource", s.audioSource.name)
         put("activeModelId", s.activeModelId)
+        put("recognitionLanguage", s.recognitionLanguage)
         put("githubToken", s.githubToken)
         put("autoCheckUpdates", s.autoCheckUpdates)
         put("autoInstallUpdates", s.autoInstallUpdates)
@@ -130,6 +136,7 @@ object SettingsJson {
             highlightColor = o.optLong("highlightColor", d.highlightColor),
             highlightStyle = enumOr(o.optString("highlightStyle"), d.highlightStyle),
             readTextOpacity = f("readTextOpacity", d.readTextOpacity),
+            cueColor = o.optLong("cueColor", d.cueColor),
             syncMode = enumOr(o.optString("syncMode"), d.syncMode),
             manualWpm = o.optInt("manualWpm", d.manualWpm),
             countdownEnabled = o.optBoolean("countdownEnabled", d.countdownEnabled),
@@ -138,6 +145,7 @@ object SettingsJson {
             micDeviceId = o.optInt("micDeviceId", d.micDeviceId),
             audioSource = enumOr(o.optString("audioSource"), d.audioSource),
             activeModelId = o.optString("activeModelId", d.activeModelId),
+            recognitionLanguage = o.optString("recognitionLanguage", d.recognitionLanguage),
             githubToken = o.optString("githubToken", d.githubToken),
             autoCheckUpdates = o.optBoolean("autoCheckUpdates", d.autoCheckUpdates),
             autoInstallUpdates = o.optBoolean("autoInstallUpdates", d.autoInstallUpdates)
@@ -154,7 +162,8 @@ class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("beamprompter_settings", Context.MODE_PRIVATE)
 
     private val _settings = MutableStateFlow(
-        prefs.getString(KEY, null)?.let { runCatching { SettingsJson.decode(it) }.getOrNull() } ?: PrompterSettings()
+        prefs.getString(KEY, null)?.let { runCatching { SettingsJson.decode(it) }.getOrNull() }
+            ?: defaultsFor(context)
     )
     val settings: StateFlow<PrompterSettings> = _settings.asStateFlow()
 
@@ -167,5 +176,12 @@ class SettingsStore(context: Context) {
 
     private companion object {
         const val KEY = "settings_v1"
+
+        /** Phones start with text and margins sized for a small screen held closer to the camera. */
+        fun defaultsFor(context: Context): PrompterSettings {
+            val isPhone = context.resources.configuration.smallestScreenWidthDp < 600
+            return if (isPhone) PrompterSettings(fontSizeSp = 34f, sideMarginDp = 16f, eyeLineRatio = 0.25f)
+            else PrompterSettings()
+        }
     }
 }

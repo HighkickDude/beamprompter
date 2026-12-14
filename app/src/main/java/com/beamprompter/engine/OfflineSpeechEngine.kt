@@ -64,6 +64,9 @@ class OfflineSpeechEngine(private val context: Context) {
         private const val SAMPLE_RATE = 16000
         private const val CHUNK_SAMPLES = 1600 // 100 ms
         private const val NUM_THREADS = 4 // the four fastest cores on the Snapdragon 8 Gen 1
+
+        // Nemotron 3.5 adds the detected language, like <en-US>, to its text.
+        private val LANGUAGE_TAG = Regex("<[^>]*>")
     }
 
     /** Loads [location], replacing any model loaded before. */
@@ -112,23 +115,32 @@ class OfflineSpeechEngine(private val context: Context) {
 
     val isReady: Boolean get() = recognizer != null
 
-    /** Recognizes speech from [mic] and reports the running transcript. */
-    fun startListening(mic: MicSelection, onUpdate: (SpeechUpdate) -> Unit, onError: (String) -> Unit) {
+    /**
+     * Recognizes speech from [mic] and reports the running transcript. [language] is a hint for
+     * models that take one (Nemotron 3.5); null lets the model detect it.
+     */
+    fun startListening(
+        mic: MicSelection,
+        language: String?,
+        onUpdate: (SpeechUpdate) -> Unit,
+        onError: (String) -> Unit
+    ) {
         val activeRecognizer = recognizer ?: run {
             onError("The speech model isn't loaded yet.")
             return
         }
-        launchSession(mic, activeRecognizer, onUpdate, onError)
+        launchSession(mic, activeRecognizer, language, onUpdate, onError)
     }
 
     /** Only measures the input level, to check a microphone without starting a take. */
     fun startMicTest(mic: MicSelection, onLevel: (Float) -> Unit, onError: (String) -> Unit) {
-        launchSession(mic, null, { onLevel(it.rmsLevel) }, onError)
+        launchSession(mic, null, null, { onLevel(it.rmsLevel) }, onError)
     }
 
     private fun launchSession(
         mic: MicSelection,
         activeRecognizer: OnlineRecognizer?,
+        language: String?,
         onUpdate: (SpeechUpdate) -> Unit,
         onError: (String) -> Unit
     ) {
@@ -137,7 +149,7 @@ class OfflineSpeechEngine(private val context: Context) {
             // Wait for any earlier session to release the microphone first.
             previous?.cancelAndJoin()
             sessionLock.withLock {
-                runSession(mic, activeRecognizer, onUpdate, onError)
+                runSession(mic, activeRecognizer, language, onUpdate, onError)
             }
         }
     }
@@ -146,6 +158,7 @@ class OfflineSpeechEngine(private val context: Context) {
     private suspend fun runSession(
         mic: MicSelection,
         activeRecognizer: OnlineRecognizer?,
+        language: String?,
         onUpdate: (SpeechUpdate) -> Unit,
         onError: (String) -> Unit
     ) = withContext(Dispatchers.IO) {
@@ -178,6 +191,7 @@ class OfflineSpeechEngine(private val context: Context) {
         mic.device?.let { audioRecord.setPreferredDevice(it) }
 
         val stream = activeRecognizer?.createStream()
+        if (stream != null && language != null) runCatching { stream.setOption("language", language) }
         val shortBuffer = ShortArray(CHUNK_SAMPLES)
         val floatBuffer = FloatArray(CHUNK_SAMPLES)
         var lastText = ""
@@ -206,7 +220,7 @@ class OfflineSpeechEngine(private val context: Context) {
                 val started = SystemClock.elapsedRealtimeNanos()
                 stream.acceptWaveform(samples, SAMPLE_RATE)
                 while (activeRecognizer.isReady(stream)) activeRecognizer.decode(stream)
-                val text = activeRecognizer.getResult(stream).text.trim()
+                val text = activeRecognizer.getResult(stream).text.replace(LANGUAGE_TAG, " ").trim()
                 val isEndpoint = activeRecognizer.isEndpoint(stream)
 
                 // Smoothed real-time factor: decode time / audio time.

@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,6 +24,8 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,7 +61,9 @@ import com.beamprompter.data.SyncMode
 import com.beamprompter.data.TextAlignChoice
 import com.beamprompter.data.WeightChoice
 import com.beamprompter.engine.ModelCatalog
+import com.beamprompter.engine.ModelSpec
 import com.beamprompter.engine.ModelState
+import com.beamprompter.engine.ModelTier
 import com.beamprompter.update.UpdateState
 import kotlin.math.roundToInt
 
@@ -104,6 +109,8 @@ fun ColorSettings(s: PrompterSettings, update: ((PrompterSettings) -> PrompterSe
         if (s.highlightStyle != HighlightStyle.NONE) {
             ColorSetting("Highlight color", ColorPresets.highlight, s.highlightColor) { v -> update { it.copy(highlightColor = v) } }
         }
+        ColorSetting("[Cues]", ColorPresets.cue, s.cueColor) { v -> update { it.copy(cueColor = v) } }
+        Hint("Write directions in square brackets, like [SMILE] or [PAUSE]. They show in this color and are never waited for.")
         SliderSetting("Already-read text", "${(s.readTextOpacity * 100).roundToInt()}%", s.readTextOpacity, 0.1f..1f,
             { v -> update { it.copy(readTextOpacity = (v * 20).roundToInt() / 20f) } })
     }
@@ -232,58 +239,100 @@ fun GitHubAccessSettings(state: UiState, viewModel: AppViewModel) {
 @Composable
 fun SpeechModelSettings(state: UiState, viewModel: AppViewModel) {
     SettingsSection("Speech model") {
-        Hint("Models are downloaded once and kept when the app updates. Everything runs on the tablet, offline.")
-        ModelCatalog.all.forEach { spec ->
-            val modelState = state.models[spec.id] ?: ModelState.NotInstalled
-            val active = state.activeModel.id == spec.id
-            Card(
-                colors = CardDefaults.cardColors(containerColor = if (active) BeamColors.Selected else BeamColors.PanelRaised),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-            ) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = active, onClick = { viewModel.selectModel(spec.id) })
-                        Column(Modifier.weight(1f)) {
-                            Text(spec.label, color = Color.White, fontWeight = FontWeight.SemiBold)
-                            Text(spec.summary, color = BeamColors.Label, fontSize = 13.sp)
+        Hint(
+            "Pick a model for the language you'll speak. Models download once and are kept when the app updates; " +
+                "everything runs on this device, offline. If the RTF figure in the prompter turns red, pick a lighter model."
+        )
+        val active = state.activeModel
+        if (active.languageOptions.isNotEmpty()) {
+            LanguagePicker(active, state.settings.recognitionLanguage) { code ->
+                viewModel.updateSettings { it.copy(recognitionLanguage = code) }
+            }
+        }
+        ModelTier.entries.forEach { tier ->
+            val inTier = ModelCatalog.all.filter { it.tier == tier }
+            if (inTier.isEmpty()) return@forEach
+            Text(tier.title, color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
+            Hint(tier.detail)
+            inTier.forEach { spec -> ModelCard(spec, state, viewModel) }
+        }
+        state.engine.error?.let { Text(it, color = BeamColors.Error, fontSize = 13.sp) }
+    }
+}
+
+@Composable
+private fun LanguagePicker(spec: ModelSpec, selected: String, onSelect: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val current = spec.languageOptions.firstOrNull { it.code == selected } ?: spec.languageOptions.first()
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
+        Text("Language I'll speak", color = BeamColors.Label, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Box {
+            OutlinedButton(onClick = { open = true }) { Text(current.label) }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                spec.languageOptions.forEach { option ->
+                    DropdownMenuItem(text = { Text(option.label) }, onClick = { open = false; onSelect(option.code) })
+                }
+            }
+        }
+    }
+    Hint("Setting the language is more reliable than detecting it, especially at the start of a take.")
+}
+
+@Composable
+private fun ModelCard(spec: ModelSpec, state: UiState, viewModel: AppViewModel) {
+    val modelState = state.models[spec.id] ?: ModelState.NotInstalled
+    val active = state.activeModel.id == spec.id && !state.needsModelChoice
+    Card(
+        colors = CardDefaults.cardColors(containerColor = if (active) BeamColors.Selected else BeamColors.PanelRaised),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+    ) {
+        Column(Modifier.padding(start = 4.dp, end = 14.dp, top = 10.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(selected = active, onClick = { viewModel.selectModel(spec.id) })
+                Column(Modifier.weight(1f)) {
+                    Text(spec.label, color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Text(spec.languages, color = BeamColors.OnTonal, fontSize = 13.sp)
+                    Text(spec.summary, color = BeamColors.Label, fontSize = 13.sp)
+                    if (spec.tier == ModelTier.HEAVY && state.deviceRamGb < 5f) {
+                        Text("This device may be too slow for it.", color = BeamColors.Warn, fontSize = 13.sp)
+                    }
+                }
+            }
+            Column(Modifier.padding(start = 12.dp)) {
+                when (modelState) {
+                    is ModelState.Downloading -> {
+                        LinearProgressIndicator(progress = { modelState.progress }, modifier = Modifier.fillMaxWidth())
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Hint("Downloading ${modelState.doneMb} of ${modelState.totalMb} MB")
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = { viewModel.cancelModelDownload(spec) }) { Text("Pause") }
                         }
                     }
-                    when (modelState) {
-                        is ModelState.Downloading -> {
-                            LinearProgressIndicator(progress = { modelState.progress }, modifier = Modifier.fillMaxWidth())
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Hint("Downloading ${modelState.doneMb} of ${modelState.totalMb} MB")
-                                Spacer(Modifier.weight(1f))
-                                TextButton(onClick = { viewModel.cancelModelDownload(spec) }) { Text("Pause") }
-                            }
+                    ModelState.Installed -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        val status = when {
+                            active && state.engine.ready -> "In use"
+                            active && state.engine.loading -> "Loading…"
+                            else -> "Downloaded"
                         }
-                        ModelState.Installed -> Row(verticalAlignment = Alignment.CenterVertically) {
-                            val status = when {
-                                active && state.engine.ready -> "In use"
-                                active && state.engine.loading -> "Loading…"
-                                else -> "Downloaded"
-                            }
-                            Text(status, color = BeamColors.Ready, fontSize = 13.sp)
+                        Text(status, color = BeamColors.Ready, fontSize = 13.sp)
+                        Spacer(Modifier.weight(1f))
+                        if (!active) TextButton(onClick = { viewModel.deleteModel(spec) }) { Text("Delete") }
+                    }
+                    ModelState.NotInstalled, is ModelState.Failed -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (modelState is ModelState.Failed) {
+                            Text(modelState.message, color = BeamColors.Error, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        } else {
+                            Hint("About ${spec.approxSizeMb} MB")
                             Spacer(Modifier.weight(1f))
-                            if (!active) TextButton(onClick = { viewModel.deleteModel(spec) }) { Text("Delete") }
                         }
-                        ModelState.NotInstalled, is ModelState.Failed -> Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (modelState is ModelState.Failed) {
-                                Text(modelState.message, color = BeamColors.Error, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                            } else {
-                                Hint("About ${spec.approxSizeMb} MB")
-                                Spacer(Modifier.weight(1f))
-                            }
-                            TextButton(onClick = { viewModel.downloadModel(spec) }, enabled = state.hasToken) {
-                                Text(if (modelState is ModelState.Failed) "Retry" else "Download")
-                            }
+                        TextButton(onClick = { viewModel.selectModel(spec.id) }, enabled = state.hasToken) {
+                            Text(if (modelState is ModelState.Failed) "Retry" else "Download & use")
                         }
                     }
                 }
             }
         }
-        state.engine.error?.let { Text(it, color = BeamColors.Error, fontSize = 13.sp) }
     }
 }
 
@@ -329,7 +378,7 @@ fun UpdateSettings(state: UiState, viewModel: AppViewModel) {
         }
         SwitchSetting("Check for updates automatically", s.autoCheckUpdates,
             { v -> viewModel.updateSettings { it.copy(autoCheckUpdates = v) } },
-            detail = "When the app opens, and every 15 minutes it's in use. New builds download in the background.")
+            detail = "Once each time the app starts. A new build downloads in the background.")
         SwitchSetting("Install updates automatically", s.autoInstallUpdates,
             { v -> viewModel.updateSettings { it.copy(autoInstallUpdates = v) } },
             detail = "Never during a take: waits until you're back in the script library.")
@@ -356,27 +405,42 @@ fun SettingsScreen(state: UiState, viewModel: AppViewModel) {
             )
         }
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            Row(
-                Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 32.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(48.dp)
-            ) {
-                Column(Modifier.weight(1f).widthIn(max = 560.dp)) {
-                    GitHubAccessSettings(state, viewModel)
-                    SpeechModelSettings(state, viewModel)
-                    MicrophoneSettings(state, viewModel)
-                    UpdateSettings(state, viewModel)
+        BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+            val appSettings: @Composable () -> Unit = {
+                GitHubAccessSettings(state, viewModel)
+                SpeechModelSettings(state, viewModel)
+                MicrophoneSettings(state, viewModel)
+                UpdateSettings(state, viewModel)
+            }
+            val displaySettings: @Composable () -> Unit = {
+                TextSettings(state.settings, update)
+                LayoutSettings(state.settings, update)
+                ColorSettings(state.settings, update)
+                PlaybackSettings(state.settings, update)
+                MirrorSettings(state.settings, update)
+                Spacer(Modifier.padding(bottom = 32.dp))
+            }
+            if (maxWidth < 840.dp) {
+                // Phones: one column.
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    appSettings()
+                    displaySettings()
                 }
-                Column(Modifier.weight(1f).widthIn(max = 560.dp)) {
-                    TextSettings(state.settings, update)
-                    LayoutSettings(state.settings, update)
-                    ColorSettings(state.settings, update)
-                    PlaybackSettings(state.settings, update)
-                    MirrorSettings(state.settings, update)
-                    Spacer(Modifier.padding(bottom = 32.dp))
+            } else {
+                Row(
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 32.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(48.dp)
+                ) {
+                    Column(Modifier.weight(1f).widthIn(max = 560.dp)) { appSettings() }
+                    Column(Modifier.weight(1f).widthIn(max = 560.dp)) { displaySettings() }
                 }
             }
             state.message?.let { MessageSnackbar(it, viewModel::dismissMessage, Modifier.align(Alignment.BottomStart)) }

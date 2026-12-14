@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -86,6 +87,7 @@ import com.beamprompter.data.HighlightStyle
 import com.beamprompter.data.PrompterSettings
 import com.beamprompter.data.SyncMode
 import com.beamprompter.data.TextAlignChoice
+import com.beamprompter.engine.ScriptMarkup
 import com.beamprompter.engine.ScriptToken
 
 private val CondensedFamily = FontFamily(android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.NORMAL))
@@ -109,28 +111,39 @@ private fun upperSameLength(text: String) = String(CharArray(text.length) { text
 /**
  * Builds the prompter text. Every style here leaves letter widths alone (no bold for the current
  * word), so a word being highlighted can never push the line's last word onto the next line.
+ * [Bracketed cues] get their own color and are never waited for.
  */
-private fun styledScript(text: String, tokens: List<ScriptToken>, activeIndex: Int, s: PrompterSettings) =
-    buildAnnotatedString {
-        val textColor = Color(s.textColor)
-        val active = tokens.getOrNull(activeIndex)
-        if (active == null) {
-            append(text)
-            return@buildAnnotatedString
-        }
-        val start = active.rawStart.coerceIn(0, text.length)
-        val end = active.rawEnd.coerceIn(start, text.length)
-        withStyle(SpanStyle(color = textColor.copy(alpha = s.readTextOpacity))) { append(text.substring(0, start)) }
+private fun styledScript(
+    text: String,
+    cues: List<IntRange>,
+    tokens: List<ScriptToken>,
+    activeIndex: Int,
+    s: PrompterSettings
+) = buildAnnotatedString {
+    append(text)
+    val textColor = Color(s.textColor)
+    val active = tokens.getOrNull(activeIndex)
+    val readUntil = active?.rawStart?.coerceIn(0, text.length) ?: 0
+    if (readUntil > 0) addStyle(SpanStyle(color = textColor.copy(alpha = s.readTextOpacity)), 0, readUntil)
+
+    val cueColor = Color(s.cueColor)
+    cues.forEach { cue ->
+        val read = cue.last < readUntil
+        addStyle(SpanStyle(color = if (read) cueColor.copy(alpha = s.readTextOpacity) else cueColor), cue.first, cue.last + 1)
+    }
+
+    if (active != null) {
+        val end = active.rawEnd.coerceIn(readUntil, text.length)
         val highlight = Color(s.highlightColor)
         val activeStyle = when (s.highlightStyle) {
             HighlightStyle.COLOR -> SpanStyle(color = highlight)
-            HighlightStyle.BOX -> SpanStyle(background = highlight.copy(alpha = 0.35f))
+            HighlightStyle.BOX -> SpanStyle(color = textColor, background = highlight.copy(alpha = 0.35f))
             HighlightStyle.UNDERLINE -> SpanStyle(color = highlight, textDecoration = TextDecoration.Underline)
-            HighlightStyle.NONE -> SpanStyle()
+            HighlightStyle.NONE -> SpanStyle(color = textColor)
         }
-        withStyle(activeStyle) { append(text.substring(start, end)) }
-        append(text.substring(end))
+        addStyle(activeStyle, readUntil, end)
     }
+}
 
 @Composable
 fun PrompterScreen(
@@ -159,8 +172,9 @@ fun PrompterScreen(
     val displayText = remember(state.promptText, s.allCaps) {
         if (s.allCaps) upperSameLength(state.promptText) else state.promptText
     }
-    val styled = remember(displayText, state.tokens, state.activeWordIndex, s) {
-        styledScript(displayText, state.tokens, state.activeWordIndex, s)
+    val cues = remember(displayText) { ScriptMarkup.cueRanges(displayText) }
+    val styled = remember(displayText, cues, state.tokens, state.activeWordIndex, s) {
+        styledScript(displayText, cues, state.tokens, state.activeWordIndex, s)
     }
     val textStyle = remember(s) {
         TextStyle(
@@ -193,6 +207,8 @@ fun PrompterScreen(
             }
     ) {
         val viewportHeight = maxHeight
+        // Phones (and split-screen) get a slimmer HUD and a full-width settings sheet.
+        val compact = maxWidth < 600.dp
         // The eye-line sits at this height; the text column starts there.
         val topSpacer = viewportHeight * s.eyeLineRatio
         // Always leave at least 200 dp for the text, however wide the margins are set.
@@ -294,7 +310,7 @@ fun PrompterScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color.Black.copy(alpha = 0.78f))
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = if (compact) 4.dp else 16.dp, vertical = if (compact) 4.dp else 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -330,15 +346,14 @@ fun PrompterScreen(
                         Spacer(Modifier.width(10.dp))
                         SpeedBadge(state.realTimeFactor)
                     }
-                    Spacer(Modifier.width(10.dp))
-                    HudBadge("%d:%02d".format(state.elapsedSeconds / 60, state.elapsedSeconds % 60))
+                    if (!compact) {
+                        Spacer(Modifier.width(10.dp))
+                        HudBadge("%d:%02d".format(state.elapsedSeconds / 60, state.elapsedSeconds % 60))
+                    }
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    MirrorChip("Mirror H", s.mirrorHorizontal) { viewModel.updateSettings { it.copy(mirrorHorizontal = !it.mirrorHorizontal) } }
-                    Spacer(Modifier.width(8.dp))
-                    MirrorChip("Flip V", s.mirrorVertical) { viewModel.updateSettings { it.copy(mirrorVertical = !it.mirrorVertical) } }
-                    Spacer(Modifier.width(8.dp))
+                    if (!compact) MirrorButtons(s, viewModel)
                     IconButton(onClick = { showSettings = !showSettings }) {
                         Icon(Icons.Default.Tune, contentDescription = "Prompter settings", tint = Color.White)
                     }
@@ -355,23 +370,30 @@ fun PrompterScreen(
         ) {
             Row(
                 modifier = Modifier
-                    .padding(bottom = 20.dp)
+                    .padding(bottom = if (compact) 12.dp else 20.dp)
                     .clip(RoundedCornerShape(32.dp))
                     .background(BeamColors.HudPanel)
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                    .padding(horizontal = if (compact) 8.dp else 20.dp, vertical = if (compact) 6.dp else 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 12.dp)
             ) {
                 IconButton(onClick = viewModel::resetToTop) {
                     Icon(Icons.Default.RestartAlt, contentDescription = "Back to the top", tint = Color.White)
                 }
 
-                FilledTonalButton(onClick = {
+                val toggleSync = {
                     viewModel.setSyncMode(if (s.syncMode == SyncMode.VOICE_SYNC) SyncMode.MANUAL_WPM else SyncMode.VOICE_SYNC)
-                }) {
-                    Icon(if (s.syncMode == SyncMode.VOICE_SYNC) Icons.Default.Mic else Icons.Default.Speed, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (s.syncMode == SyncMode.VOICE_SYNC) "Voice" else "${s.manualWpm} WPM")
+                }
+                val syncIcon = if (s.syncMode == SyncMode.VOICE_SYNC) Icons.Default.Mic else Icons.Default.Speed
+                val syncLabel = if (s.syncMode == SyncMode.VOICE_SYNC) "Voice" else "${s.manualWpm} WPM"
+                if (compact) {
+                    FilledTonalIconButton(onClick = toggleSync) { Icon(syncIcon, contentDescription = "Scrolling: $syncLabel") }
+                } else {
+                    FilledTonalButton(onClick = toggleSync) {
+                        Icon(syncIcon, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text(syncLabel)
+                    }
                 }
 
                 Button(
@@ -403,8 +425,13 @@ fun PrompterScreen(
             Column(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 68.dp, end = 12.dp, bottom = 96.dp) // clear of the playback bar
-                    .width(400.dp)
+                    .padding(
+                        top = if (compact) 56.dp else 68.dp,
+                        start = if (compact) 8.dp else 0.dp,
+                        end = if (compact) 8.dp else 12.dp,
+                        bottom = if (compact) 80.dp else 96.dp // clear of the playback bar
+                    )
+                    .then(if (compact) Modifier.fillMaxWidth() else Modifier.width(400.dp))
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(16.dp))
                     .background(Color(0xF2141416))
@@ -441,6 +468,14 @@ fun PrompterScreen(
 /* ------------------------------------------------------------------------------------------ */
 /* Pieces                                                                                     */
 /* ------------------------------------------------------------------------------------------ */
+
+@Composable
+private fun MirrorButtons(s: PrompterSettings, viewModel: AppViewModel) {
+    MirrorChip("Mirror H", s.mirrorHorizontal) { viewModel.updateSettings { it.copy(mirrorHorizontal = !it.mirrorHorizontal) } }
+    Spacer(Modifier.width(8.dp))
+    MirrorChip("Flip V", s.mirrorVertical) { viewModel.updateSettings { it.copy(mirrorVertical = !it.mirrorVertical) } }
+    Spacer(Modifier.width(8.dp))
+}
 
 @Composable
 private fun MirrorChip(label: String, selected: Boolean, onClick: () -> Unit) {

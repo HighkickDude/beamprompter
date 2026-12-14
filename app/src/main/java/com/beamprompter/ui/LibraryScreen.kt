@@ -3,6 +3,7 @@ package com.beamprompter.ui
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -24,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -58,13 +60,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -72,6 +81,7 @@ import androidx.compose.ui.unit.sp
 import com.beamprompter.data.Project
 import com.beamprompter.data.Script
 import com.beamprompter.engine.ModelState
+import com.beamprompter.engine.ScriptMarkup
 import com.beamprompter.update.UpdateState
 import java.text.DateFormat
 import java.util.Date
@@ -94,6 +104,8 @@ fun LibraryScreen(
 ) {
     val context = LocalContext.current
     var dialog by remember { mutableStateOf<LibraryDialog?>(null) }
+    // On a phone the editor takes the whole screen; this says whether it's open.
+    var phoneEditorOpen by rememberSaveable { mutableStateOf(false) }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         uri ?: return@rememberLauncherForActivityResult
@@ -101,7 +113,10 @@ fun LibraryScreen(
             context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
         }.getOrNull()
         if (body == null) viewModel.showMessage("Couldn't read that file.")
-        else viewModel.createScript(title = displayName(context, uri) ?: "", body = body)
+        else {
+            viewModel.createScript(title = displayName(context, uri) ?: "", body = body)
+            phoneEditorOpen = true
+        }
     }
 
     val script = state.selectedScript
@@ -113,7 +128,8 @@ fun LibraryScreen(
                     Column {
                         Text("BeamPrompter", fontWeight = FontWeight.Bold)
                         val (status, color) = speechStatus(state)
-                        Text(status, style = MaterialTheme.typography.labelMedium, color = color)
+                        Text(status, style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
                     }
                 },
                 actions = {
@@ -139,7 +155,24 @@ fun LibraryScreen(
                 Banners(state, viewModel)
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val wide = maxWidth >= 1000.dp
-                    Row(Modifier.fillMaxSize()) {
+                    val phone = maxWidth < 700.dp
+                    if (phone) {
+                        if (phoneEditorOpen && script != null) {
+                            BackHandler { phoneEditorOpen = false }
+                            EditorPane(state, script, viewModel, Modifier.fillMaxSize(), onBack = { phoneEditorOpen = false })
+                        } else {
+                            ScriptsPane(
+                                state = state,
+                                showProjectPicker = true,
+                                viewModel = viewModel,
+                                onNewProject = { dialog = LibraryDialog.NewProject },
+                                onImport = { filePicker.launch(arrayOf("text/*")) },
+                                onDeleteScript = { dialog = LibraryDialog.DeleteScript(it) },
+                                onOpenScript = { phoneEditorOpen = true },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    } else Row(Modifier.fillMaxSize()) {
                         if (wide) {
                             ProjectsPane(
                                 state = state,
@@ -194,6 +227,7 @@ fun LibraryScreen(
 private fun speechStatus(state: UiState): Pair<String, Color> {
     val model = state.activeModelState
     return when {
+        state.needsModelChoice -> "Pick a speech model for your language • see Settings" to BeamColors.Warn
         state.engine.ready -> "Offline ASR ready • ${state.engine.label}" to BeamColors.Ready
         state.engine.loading -> "Loading speech model…" to BeamColors.Warn
         model is ModelState.Downloading -> "Downloading speech model • ${(model.progress * 100).toInt()}%" to BeamColors.Warn
@@ -212,6 +246,11 @@ private fun Banners(state: UiState, viewModel: AppViewModel) {
         needsSetup -> Banner(
             text = "One-time setup: add your GitHub token so BeamPrompter can download its speech model and future updates.",
             action = "Set up",
+            onAction = viewModel::openSettings
+        )
+        state.needsModelChoice -> Banner(
+            text = "Pick a speech model for the language you'll speak. Light models suit phones; heavy ones are the most accurate.",
+            action = "Choose",
             onAction = viewModel::openSettings
         )
         update is UpdateState.ReadyToInstall -> Banner(
@@ -346,7 +385,8 @@ private fun ScriptsPane(
     onNewProject: () -> Unit,
     onImport: () -> Unit,
     onDeleteScript: (Script) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenScript: () -> Unit = {}
 ) {
     val project = state.library.project(state.selectedProjectId)
     val scripts = state.library.scriptsIn(state.selectedProjectId)
@@ -378,7 +418,7 @@ private fun ScriptsPane(
         }
 
         Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilledTonalButton(onClick = { viewModel.createScript() }, modifier = Modifier.weight(1f)) {
+            FilledTonalButton(onClick = { viewModel.createScript(); onOpenScript() }, modifier = Modifier.weight(1f)) {
                 Icon(Icons.Default.Add, null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("New script")
@@ -401,7 +441,7 @@ private fun ScriptsPane(
                     selected = script.id == state.selectedScriptId,
                     otherProjects = state.library.projects.filter { it.id != script.projectId },
                     wpm = state.settings.manualWpm,
-                    onClick = { viewModel.selectScript(script.id) },
+                    onClick = { viewModel.selectScript(script.id); onOpenScript() },
                     onDuplicate = { viewModel.duplicateScript(script.id) },
                     onMove = { viewModel.moveScript(script.id, it) },
                     onDelete = { onDeleteScript(script) }
@@ -474,7 +514,13 @@ private fun ScriptRow(
 /* ------------------------------------------------------------------------------------------ */
 
 @Composable
-private fun EditorPane(state: UiState, script: Script?, viewModel: AppViewModel, modifier: Modifier) {
+private fun EditorPane(
+    state: UiState,
+    script: Script?,
+    viewModel: AppViewModel,
+    modifier: Modifier,
+    onBack: (() -> Unit)? = null
+) {
     if (script == null) {
         Column(modifier, verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
             Text("No script selected", color = BeamColors.Label)
@@ -488,7 +534,16 @@ private fun EditorPane(state: UiState, script: Script?, viewModel: AppViewModel,
     var title by remember(script.id) { mutableStateOf(TextFieldValue(script.title)) }
     var body by remember(script.id) { mutableStateOf(TextFieldValue(script.body)) }
 
-    Column(modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+    val cueHighlight = remember(state.settings.cueColor) { CueHighlight(Color(state.settings.cueColor)) }
+
+    Column(modifier.padding(horizontal = if (onBack != null) 8.dp else 20.dp, vertical = 8.dp)) {
+        if (onBack != null) {
+            TextButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(state.library.project(script.projectId)?.name ?: "Scripts")
+            }
+        }
         val plainField = TextFieldDefaults.colors(
             focusedContainerColor = Color.Transparent,
             unfocusedContainerColor = Color.Transparent,
@@ -508,7 +563,8 @@ private fun EditorPane(state: UiState, script: Script?, viewModel: AppViewModel,
             modifier = Modifier.fillMaxWidth()
         )
         Text(
-            "${script.wordCount} words · about ${readingTime(script.wordCount, state.settings.manualWpm)} at ${state.settings.manualWpm} WPM",
+            "${script.wordCount} words · about ${readingTime(script.wordCount, state.settings.manualWpm)} at ${state.settings.manualWpm} WPM" +
+                " · text in [brackets] is a cue: shown in color, never spoken",
             color = BeamColors.Label,
             fontSize = 12.sp,
             modifier = Modifier.padding(start = 16.dp, bottom = 8.dp)
@@ -521,10 +577,24 @@ private fun EditorPane(state: UiState, script: Script?, viewModel: AppViewModel,
                     viewModel.updateScriptBody(script.id, it.text)
                 },
                 modifier = Modifier.fillMaxSize(),
+                visualTransformation = cueHighlight,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp, lineHeight = 30.sp),
                 placeholder = { Text("Paste or type your script here…") }
             )
         }
+    }
+}
+
+/** Colors [bracketed cues] in the editor the way the prompter shows them. */
+private class CueHighlight(private val color: Color) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val cues = ScriptMarkup.cueRanges(text.text)
+        if (cues.isEmpty()) return TransformedText(text, OffsetMapping.Identity)
+        val styled = buildAnnotatedString {
+            append(text)
+            cues.forEach { addStyle(SpanStyle(color = color), it.first, it.last + 1) }
+        }
+        return TransformedText(styled, OffsetMapping.Identity)
     }
 }
 

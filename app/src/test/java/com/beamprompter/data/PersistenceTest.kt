@@ -1,6 +1,11 @@
 package com.beamprompter.data
 
+import com.beamprompter.engine.ModelCatalog
+import com.beamprompter.engine.ModelTier
 import com.beamprompter.update.GitHubReleases
+import org.json.JSONObject
+import org.junit.Assert.assertTrue
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -32,6 +37,24 @@ class PersistenceTest {
     fun `untitled scripts show their first line`() {
         assertEquals("First line", Script("s", "p", "", "\n  First line  \nSecond", 0).displayTitle)
         assertEquals(3, Script("s", "p", "", " one two\nthree ", 0).wordCount)
+        assertEquals(2, Script("s", "p", "", "[SMILE] one [BEAT] two", 0).wordCount)
+    }
+
+    @Test
+    fun `model catalog is complete`() {
+        val json = File("src/main/assets/models.json").readText()
+        val models = ModelCatalog.parse(json)
+        assertEquals(models.size, models.map { it.id }.toSet().size)
+        ModelTier.entries.forEach { tier -> assertTrue("no $tier model", models.any { it.tier == tier }) }
+        // The first builds downloaded this model under this id; it must stay.
+        assertTrue(models.any { it.id == ModelCatalog.LEGACY_DEFAULT_ID })
+        val raw = JSONObject(json).getJSONArray("models")
+        for (i in 0 until raw.length()) {
+            val files = raw.getJSONObject(i).getJSONObject("files")
+            assertEquals(ModelCatalog.FILES.toSet(), files.keys().asSequence().toSet())
+            assertTrue(raw.getJSONObject(i).getString("package").startsWith("sherpa-onnx-"))
+        }
+        models.filter { it.languageOptions.isNotEmpty() }.forEach { assertEquals("auto", it.languageOptions.first().code) }
     }
 
     @Test

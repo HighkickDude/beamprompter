@@ -1,43 +1,43 @@
 #!/usr/bin/env bash
 # Downloads one offline speech model and writes its four files, under the fixed names the app
-# expects, into an output folder.
+# expects (encoder.onnx, decoder.onnx, joiner.onnx, tokens.txt), into an output folder.
 #
-#   scripts/fetch-model.sh <model> <out-dir>
+#   scripts/fetch-model.sh <model-id> <out-dir>
+#   scripts/fetch-model.sh --list
 #
-# Models:
-#   nemotron-en-0.6b-160ms  NVIDIA Nemotron Speech Streaming 0.6B, int8, 160 ms chunks.
-#                           Best accuracy; ~640 MB.
-#   zipformer-en-fp32       Streaming Zipformer EN 2023-06-26, full precision. Lighter and faster,
-#                           trained on audiobooks only, so less accurate on natural speech; ~290 MB.
-#
-# The cloud build publishes each model once as a "model-<model>" release; the app downloads it from
-# there on first run, so app updates don't carry the model.
+# The models are listed in app/src/main/assets/models.json, which the app reads too. The cloud
+# build publishes each one once as a "model-<id>" release; the app downloads it from there.
 set -euo pipefail
 
-MODEL="${1:?model name}"
-OUT="${2:?output folder}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+CATALOG="$ROOT/app/src/main/assets/models.json"
 BASE="https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models"
+export PYTHONIOENCODING=utf-8
+PY="${PYTHON:-$(command -v python3 || command -v python)}"
 
-case "$MODEL" in
-  nemotron-en-0.6b-160ms)
-    PKG="sherpa-onnx-nemotron-speech-streaming-en-0.6b-160ms-int8-2026-04-25"
-    ENC="encoder.int8.onnx"; DEC="decoder.int8.onnx"; JOI="joiner.int8.onnx"
-    MODEL_TYPE=""
-    LABEL="Nemotron 0.6B"
-    ;;
-  zipformer-en-fp32)
-    PKG="sherpa-onnx-streaming-zipformer-en-2023-06-26"
-    ENC="encoder-epoch-99-avg-1-chunk-16-left-128.onnx"
-    DEC="decoder-epoch-99-avg-1-chunk-16-left-128.onnx"
-    JOI="joiner-epoch-99-avg-1-chunk-16-left-128.onnx"
-    MODEL_TYPE="zipformer2"
-    LABEL="Zipformer"
-    ;;
-  *)
-    echo "Unknown model '$MODEL'. Use nemotron-en-0.6b-160ms or zipformer-en-fp32." >&2
-    exit 1
-    ;;
-esac
+if [ "${1:-}" = "--list" ]; then
+  "$PY" -c 'import json,sys; print(json.dumps([m["id"] for m in json.load(open(sys.argv[1], encoding="utf-8"))["models"]]))' "$CATALOG"
+  exit 0
+fi
+
+MODEL="${1:?model id (see --list)}"
+OUT="${2:?output folder}"
+
+# Prints: package, then "dest src" lines for the four files, then label and model type.
+SPEC="$("$PY" - "$CATALOG" "$MODEL" <<'EOF'
+import json, sys
+models = {m["id"]: m for m in json.load(open(sys.argv[1], encoding="utf-8"))["models"]}
+m = models.get(sys.argv[2])
+if m is None:
+    sys.exit("Unknown model '%s'. Known: %s" % (sys.argv[2], ", ".join(models)))
+print(m["package"])
+for dest, src in m["files"].items():
+    print(dest, src)
+print("label=" + m["label"])
+print("modelType=" + m["modelType"])
+EOF
+)"
+PKG="$(echo "$SPEC" | sed -n 1p)"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -46,14 +46,12 @@ curl -fL --retry 3 "$BASE/$PKG.tar.bz2" | tar -xj -C "$TMP"
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
-cp "$TMP/$PKG/$ENC" "$OUT/encoder.onnx"
-cp "$TMP/$PKG/$DEC" "$OUT/decoder.onnx"
-cp "$TMP/$PKG/$JOI" "$OUT/joiner.onnx"
-cp "$TMP/$PKG/tokens.txt" "$OUT/tokens.txt"
-cat > "$OUT/model.properties" <<EOF
-label=$LABEL
-modelType=$MODEL_TYPE
-package=$PKG
-EOF
+echo "$SPEC" | sed -n 2,5p | while read -r dest src; do
+  cp "$TMP/$PKG/$src" "$OUT/$dest"
+done
+{
+  echo "$SPEC" | sed -n 6,7p
+  echo "package=$PKG"
+} > "$OUT/model.properties"
 echo "$MODEL" > "$OUT/.model"
 echo "Model $MODEL ready in $OUT ($(du -sh "$OUT" | cut -f1))."

@@ -1,5 +1,7 @@
 package com.beamprompter.data
 
+import com.beamprompter.engine.VoiceSyncAligner
+
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -27,8 +29,9 @@ data class Script(
     val displayTitle: String
         get() = title.ifBlank { body.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(60) ?: "Untitled" }
 
+    /** Words to speak; [bracketed cues] don't count. */
     val wordCount: Int
-        get() = body.split(Regex("\\s+")).count { it.isNotBlank() }
+        get() = VoiceSyncAligner.tokenize(body).size
 }
 
 data class Library(val projects: List<Project>, val scripts: List<Script>) {
