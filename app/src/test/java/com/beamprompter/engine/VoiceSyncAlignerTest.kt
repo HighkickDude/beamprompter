@@ -98,6 +98,58 @@ class VoiceSyncAlignerTest {
         assertEquals(indexOf("or"), speak("PAUSE TO CATCH YOUR BREATH"))
     }
 
+    /* Retakes */
+
+    private fun readEverythingUpTo(lastUtterance: String) {
+        speak("WELCOME BACK TO THE STUDIO")
+        speak("TODAY WE ARE TESTING OUR NEW OFFLINE VOICE SYNCED TELEPROMPTER RUNNING RIGHT ON THE GALAXY TAB S8 PLUS")
+        speak(lastUtterance)
+    }
+
+    @Test
+    fun startingASentenceOverGoesBackToIt() {
+        readEverythingUpTo("BECAUSE THE SPEECH RECOGNITION MODEL RUNS COMPLETELY OFFLINE ON THE TABLET'S PROCESSOR THERE IS NO INTERNET LATENCY AND ZERO CLOUD SUBSCRIPTION REQUIRED")
+        assertEquals(indexOf("recognition"), speakWithoutPause("BECAUSE THE SPEECH RECOGNITION"))
+    }
+
+    @Test
+    fun startingOverFromFurtherBackTakesFourWords() {
+        readEverythingUpTo("BECAUSE THE SPEECH RECOGNITION MODEL RUNS COMPLETELY OFFLINE ON THE TABLET'S PROCESSOR THERE IS NO INTERNET LATENCY AND ZERO CLOUD SUBSCRIPTION REQUIRED")
+        speak("IF YOU PAUSE TO CATCH YOUR BREATH OR GO OFF SCRIPT FOR A MOMENT")
+        val before = aligner.cursor
+        // Three words aren't enough to go this far back...
+        assertEquals(before, speakWithoutPause("TODAY WE ARE"))
+        // ...a fourth is.
+        assertEquals(indexOf("testing"), aligner.onTranscriptUpdate("TODAY WE ARE TESTING", isEndpoint = false))
+        assertEquals(indexOf("our"), speakWithoutPause("TODAY WE ARE TESTING OUR"))
+    }
+
+    @Test
+    fun aCommonPhraseInAnAdLibDoesNotPullItBack() {
+        readEverythingUpTo("BECAUSE THE SPEECH RECOGNITION MODEL RUNS COMPLETELY OFFLINE ON THE TABLET'S PROCESSOR THERE IS NO INTERNET LATENCY AND ZERO CLOUD SUBSCRIPTION REQUIRED")
+        val before = aligner.cursor
+        assertEquals(before, speak("IT SITS RIGHT HERE ON THE TABLET"))
+    }
+
+    @Test
+    fun aLineTheScriptRepeatsIsReadForwards() {
+        val repeating = VoiceSyncAligner()
+        val repeatTokens = repeating.loadScript(
+            "Keep the camera rolling please. Now a short pause here. Keep the camera rolling please. Thanks."
+        )
+        fun say(utterance: String) {
+            val said = mutableListOf<String>()
+            utterance.split(" ").forEach { said += it; repeating.onTranscriptUpdate(said.joinToString(" "), false) }
+        }
+        say("KEEP THE CAMERA ROLLING PLEASE")
+        repeating.onTranscriptUpdate("KEEP THE CAMERA ROLLING PLEASE", true)
+        say("NOW A SHORT PAUSE HERE")
+        repeating.onTranscriptUpdate("NOW A SHORT PAUSE HERE", true)
+        say("KEEP THE CAMERA ROLLING")
+        val secondRolling = repeatTokens.indexOfLast { it.normalized == "rolling" }
+        assertEquals(secondRolling, repeating.cursor)
+    }
+
     /* Cues and other languages */
 
     private fun words(text: String) = VoiceSyncAligner.tokenize(text).map { it.normalized }

@@ -442,19 +442,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun adjustManualWpm(delta: Int) = updateSettings { it.copy(manualWpm = (it.manualWpm + delta).coerceIn(60, 320)) }
 
-    fun jumpToCharOffset(charOffset: Int) {
-        val tokens = _ui.value.tokens
-        if (tokens.isEmpty()) return
-        jumpToWord(tokens.indexOfLast { it.rawStart <= charOffset }.coerceAtLeast(0))
-    }
-
     fun nudgeWords(delta: Int) {
         val tokens = _ui.value.tokens
         if (tokens.isEmpty()) return
         jumpToWord((_ui.value.activeWordIndex + delta).coerceIn(0, tokens.lastIndex))
     }
 
-    private fun jumpToWord(index: Int) {
+    /** Carries on from script word [index]: voice sync listens for it, fixed speed scrolls on from it. */
+    fun jumpToWord(index: Int) {
         aligner.jumpToWord(index)
         _ui.update { it.copy(activeWordIndex = aligner.cursor) }
     }

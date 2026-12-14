@@ -31,7 +31,11 @@ it waits while you ad-lib and catches up if you skip a line.
 - **Countdown** of 1 to 10 seconds before a take, or none.
 - **Fixed-speed mode** (words per minute) when you don't want voice sync.
 - **Remote control**: Bluetooth clickers and keyboards work: Space/Enter start and stop, ↑/↓ nudge,
-  R goes back to the top. Long-press a word to jump there for a pickup.
+  R goes back to the top.
+- **Pickups and retakes**: tap a word to carry on from it, or scroll the script by hand and it
+  carries on from the line left on the eye-line. Start a passage over out loud and voice sync goes
+  back to it after three words (four when it's more than about 40 words back). Tap beside the text,
+  or long-press, to show or hide the controls.
 - **Updates itself** from this repository's Releases page.
 
 `design/mockup.html` is an interactive mockup of the first version, which opens in any browser.

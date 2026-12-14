@@ -24,7 +24,8 @@ object ScriptMarkup {
  * The script is split into normalized words that remember their character range. Every recognizer
  * update is matched against a window just behind and ahead of the current word using fuzzy word
  * similarity, so a misheard word, an ad-lib or a skipped sentence doesn't throw the prompter off:
- * ad-libs score too low to move it, and skips are accepted once a few spoken words agree.
+ * ad-libs score too low to move it, and skips are accepted once a few spoken words agree. Starting a
+ * passage over is recognized too: a phrase already read, said again, moves the prompter back to it.
  *
  * Recognizer updates arrive on the audio thread while jumps come from the UI thread, so every
  * method that touches the cursor is synchronized.
@@ -57,6 +58,11 @@ class VoiceSyncAligner {
         private const val LOOKBACK_WINDOW = 2
         private const val MAX_HISTORY = 12
         private const val MATCH_CONTEXT_WORDS = 4
+
+        // Retakes: how far back a repeated phrase is looked for, and up to where three words suffice.
+        private const val RETAKE_WINDOW = 400
+        private const val RETAKE_NEAR = 40
+        private const val RETAKE_MIN_SCORE = 5.5f
 
         /** Splits a script into words to follow, skipping [bracketed cues]. */
         fun tokenize(rawText: String): List<ScriptToken> {
@@ -176,34 +182,12 @@ class VoiceSyncAligner {
 
         var bestIndex = currentCursor
         var bestScore = Float.NEGATIVE_INFINITY
-        val lastSpoken = combined.last()
+        var bestAheadMatch = 0f // the strongest raw match from the cursor onwards, for the retake check
 
         for (candidate in windowStart..windowEnd) {
-            val anchorSim = wordSimilarity(lastSpoken, scriptTokens[candidate].normalized)
-            if (anchorSim < 0.70f) continue
-
-            // How well does the trailing spoken phrase line up, ending at `candidate`?
-            var alignmentScore = weightForWord(lastSpoken) * anchorSim
-
-            var scriptBack = candidate - 1
-            for (k in combined.lastIndex - 1 downTo 0) {
-                if (scriptBack < windowStart) break
-                val spokenWord = combined[k]
-
-                // Allow one skipped or inserted word while checking the context.
-                val directSim = wordSimilarity(spokenWord, scriptTokens[scriptBack].normalized)
-                val skipSim = if (scriptBack - 1 >= windowStart) {
-                    wordSimilarity(spokenWord, scriptTokens[scriptBack - 1].normalized) * 0.85f
-                } else 0f
-
-                if (directSim >= 0.72f && directSim >= skipSim) {
-                    alignmentScore += weightForWord(spokenWord) * directSim
-                    scriptBack -= 1
-                } else if (skipSim >= 0.72f) {
-                    alignmentScore += weightForWord(spokenWord) * skipSim
-                    scriptBack -= 2
-                }
-            }
+            val match = phraseMatch(combined, candidate, windowStart) ?: continue
+            val alignmentScore = match.score
+            if (candidate >= currentCursor) bestAheadMatch = max(bestAheadMatch, alignmentScore)
 
             // Prefer smooth forward progress.
             val delta = candidate - currentCursor
@@ -231,6 +215,10 @@ class VoiceSyncAligner {
 
         if (bestScore >= threshold) currentCursor = bestIndex
 
+        // Starting a passage over: a phrase already read, said again, takes the prompter back there.
+        // (Only on fresh words: an update without any would just find the phrase finished last time.)
+        if (partialWords.isNotEmpty()) findRetake(combined, bestAheadMatch)?.let { currentCursor = it }
+
         // A pause right after saying the word the cursor is on means that word is done: step on to
         // the next one, so the end of a sentence or section scrolls away instead of staying put
         // until the next word is heard. (A pause after an ad-lib doesn't end on the cursor's word,
@@ -241,6 +229,73 @@ class VoiceSyncAligner {
             currentCursor += 1
         }
         return currentCursor
+    }
+
+    private class PhraseMatch(val score: Float, val words: Int)
+
+    /**
+     * How well the trailing spoken words line up with the script when the last of them is script
+     * word [candidate], looking no further back than [floor]. One skipped or inserted word is allowed
+     * along the way. Null when the last spoken word isn't [candidate] at all.
+     */
+    private fun phraseMatch(spoken: List<String>, candidate: Int, floor: Int, unbroken: Boolean = false): PhraseMatch? {
+        val lastSpoken = spoken.last()
+        val anchorSim = wordSimilarity(lastSpoken, scriptTokens[candidate].normalized)
+        if (anchorSim < 0.70f) return null
+
+        var score = weightForWord(lastSpoken) * anchorSim
+        var words = 1
+        var scriptBack = candidate - 1
+        for (k in spoken.lastIndex - 1 downTo 0) {
+            if (scriptBack < floor) break
+            val spokenWord = spoken[k]
+            val directSim = wordSimilarity(spokenWord, scriptTokens[scriptBack].normalized)
+            val skipSim = if (scriptBack - 1 >= floor) {
+                wordSimilarity(spokenWord, scriptTokens[scriptBack - 1].normalized) * 0.85f
+            } else 0f
+
+            if (directSim >= 0.72f && directSim >= skipSim) {
+                score += weightForWord(spokenWord) * directSim
+                words += 1
+                scriptBack -= 1
+            } else if (skipSim >= 0.72f) {
+                score += weightForWord(spokenWord) * skipSim
+                words += 1
+                scriptBack -= 2
+            } else if (unbroken) {
+                break
+            }
+        }
+        return PhraseMatch(score, words)
+    }
+
+    /**
+     * A retake: the speaker went back and is saying a passage they already read. Returns the script
+     * word to move back to, or null.
+     *
+     * It takes a real phrase, not a word or two: three matching words in a row (four when going back
+     * further than [RETAKE_NEAR] words), adding up to more than a couple of short common words. And the
+     * same phrase must not also fit from the current word onwards ([aheadMatch]), so a line the script
+     * repeats is read forwards rather than backwards.
+     */
+    private fun findRetake(spoken: List<String>, aheadMatch: Float): Int? {
+        if (spoken.size < 3 || currentCursor == 0) return null
+        val floor = max(0, currentCursor - RETAKE_WINDOW)
+        var best: Int? = null
+        var bestScore = aheadMatch + 0.5f
+        // Nearest first, so when the phrase was read more than once, the latest reading wins a tie.
+        for (candidate in currentCursor - 1 downTo floor) {
+            val match = phraseMatch(spoken, candidate, floor, unbroken = true) ?: continue
+            val minWords = if (currentCursor - candidate > RETAKE_NEAR) 4 else 3
+            if (match.words < minWords) continue
+            val strong = match.score >= RETAKE_MIN_SCORE ||
+                (isUnspacedChar(spoken.last()) && match.words >= 4) // four characters in Chinese or Japanese
+            if (strong && match.score > bestScore) {
+                bestScore = match.score
+                best = candidate
+            }
+        }
+        return best
     }
 
     private fun weightForWord(word: String): Float = when {
