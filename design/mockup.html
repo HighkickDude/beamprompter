@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BeamPrompter — interactive mockup</title>
+<style>
+:root{
+  /* app theme (Material 3 dark + BeamPrompter rose) */
+  --a-bg:#1c1b1f; --a-on:#e6e1e5; --a-on2:#cac4d0; --a-outline:#938f99;
+  --a-primary:#fb7185; --a-onPrimary:#4c0519; --a-tonal:#3a2c30; --a-onTonal:#ffd9de;
+  --a-active:#38bdf8; --a-ready:#4ade80; --a-warn:#fbbf24; --a-err:#f87171; --a-eye:#ef4444; --a-go:#22c55e; --a-stop:#ef4444;
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:var(--font-sans,system-ui,sans-serif)}
+.wrap{display:flex;flex-direction:column;gap:14px}
+
+/* page chrome */
+.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.seg{display:inline-flex;border:1px solid var(--border,#333);border-radius:999px;padding:3px;gap:2px}
+.seg button{all:unset;cursor:pointer;font-size:12.5px;padding:5px 12px;border-radius:999px;color:var(--muted-foreground,#999)}
+.seg button[aria-pressed=true]{background:var(--secondary,#2a2a2a);color:var(--foreground,#eee)}
+.hint{font-size:12.5px;color:var(--muted-foreground,#999)}
+kbd{font-family:var(--font-mono,monospace);font-size:11px;border:1px solid var(--border,#333);border-bottom-width:2px;border-radius:5px;padding:0 5px;color:var(--foreground,#eee)}
+
+/* device */
+.device{position:relative;background:#0b0b0c;border-radius:28px;padding:16px;box-shadow:0 0 0 1.5px #2c2c30,0 18px 50px rgba(0,0,0,.45)}
+.device::before{content:"";position:absolute;top:6px;left:50%;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:#1d2633;box-shadow:inset 0 0 0 1px #2c3a4d}
+.screen{position:relative;aspect-ratio:1280/800;overflow:hidden;border-radius:10px;background:#000}
+.app{position:absolute;left:0;top:0;width:1280px;height:800px;transform-origin:0 0;overflow:hidden;font-family:Roboto,"Segoe UI",system-ui,sans-serif;color:var(--a-on);-webkit-font-smoothing:antialiased}
+.lens{display:none;position:absolute;left:50%;width:15%;aspect-ratio:1;transform:translate(-50%,-50%);border-radius:50%;
+  background:radial-gradient(circle,#1b2433 0 18%,#0a0e15 19% 46%,#262b33 47% 50%,#06080b 51% 64%,#15181d 65% 68%,#050506 69%)}
+.screen.glass{background:radial-gradient(120% 90% at 50% 30%,#121418,#040405)}
+.screen.glass .lens{display:block}
+.screen.glass .app{mix-blend-mode:screen;opacity:.9}
+.screen.glass::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(112deg,rgba(255,255,255,.07),transparent 34%,transparent 58%,rgba(255,255,255,.035) 70%,transparent 82%)}
+
+/* ===== app: shared ===== */
+.app button{font-family:inherit}
+.ic{width:24px;height:24px;fill:currentColor;flex:none}
+.ic.s{width:18px;height:18px}
+.btn{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 24px 0 16px;border-radius:20px;font-size:14px;font-weight:500;letter-spacing:.1px;white-space:nowrap}
+.btn.text{padding:0 12px;color:var(--a-primary)}
+.btn.text.err{color:var(--a-err)}
+.btn.filled{background:var(--a-primary);color:var(--a-onPrimary)}
+.btn.filled[disabled]{background:rgba(230,225,229,.12);color:rgba(230,225,229,.38);cursor:default}
+.btn.tonal{background:var(--a-tonal);color:var(--a-onTonal)}
+.btn.go{background:var(--a-go);color:#fff}
+.btn.go.on{background:var(--a-stop)}
+.btn:hover{filter:brightness(1.08)}
+.ibtn{all:unset;cursor:pointer;width:48px;height:48px;display:grid;place-items:center;border-radius:50%;color:#fff}
+.ibtn:hover{background:rgba(255,255,255,.08)}
+.chip{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 16px;border-radius:8px;border:1px solid var(--a-outline);font-size:14px;font-weight:500;color:var(--a-on2)}
+.chip .ic{display:none}
+.chip[aria-pressed=true]{background:var(--a-tonal);border-color:transparent;color:var(--a-onTonal);padding-left:8px}
+.chip[aria-pressed=true] .ic{display:block}
+
+/* ===== editor ===== */
+.editor{position:absolute;inset:0;background:var(--a-bg);display:flex;flex-direction:column}
+.topbar{height:64px;display:flex;align-items:center;justify-content:space-between;padding:0 12px 0 16px;flex:none}
+.topbar .name{font-size:22px;font-weight:700;line-height:28px}
+.status{font-size:12px;font-weight:500;letter-spacing:.5px;line-height:16px;transition:color .3s}
+.actions{display:flex;align-items:center;gap:4px}
+.field{flex:1;margin:16px;border:1px solid var(--a-outline);border-radius:4px;display:flex}
+.field:focus-within{border:2px solid var(--a-primary);margin:15px}
+.field textarea{all:unset;flex:1;padding:16px;font-size:20px;line-height:30px;color:var(--a-on);white-space:pre-wrap;overflow:auto}
+
+/* ===== prompter ===== */
+.prompter{position:absolute;inset:0;background:#000;overflow:hidden;user-select:none;-webkit-user-select:none}
+.viewport{position:absolute;inset:0;overflow:hidden;cursor:default}
+.scroller{position:absolute;left:0;right:0;top:0;will-change:transform;transition:transform 320ms cubic-bezier(.4,0,.2,1)}
+.script{position:relative;white-space:pre-wrap;color:#fff;font-weight:400}
+.script .s{color:#555}
+.script .a{color:var(--a-active);font-weight:700}
+.eyeline{position:absolute;left:0;right:0;height:0;pointer-events:none}
+.eyeline .ln{position:absolute;left:0;right:0;top:-1px;height:2px;background:rgba(255,0,0,.22)}
+.eyeline .t{position:absolute;top:-12.6px;width:0;height:0;border-top:12.6px solid transparent;border-bottom:12.6px solid transparent}
+.eyeline .t.l{left:0;border-left:18px solid var(--a-eye)}
+.eyeline .t.r{right:0;border-right:18px solid var(--a-eye)}
+.countdown{position:absolute;inset:0;background:rgba(0,0,0,.65);display:grid;place-items:center;font-size:140px;font-weight:700;color:#fff}
+.hud{transition:opacity .25s}
+.hud.off{opacity:0;pointer-events:none}
+.hud-top{position:absolute;left:0;right:0;top:0;display:flex;align-items:center;justify-content:space-between;padding:10px 16px;background:rgba(0,0,0,.78)}
+.hud-top .l,.hud-top .r{display:flex;align-items:center}
+.micdot{border-radius:50%;background:#444;transition:width .1s,height .1s,background .2s;flex:none}
+.heard{margin-left:10px;color:#c8c8c8;font-size:13px;white-space:nowrap;overflow:hidden;max-width:520px}
+.hud-bottom{position:absolute;left:50%;bottom:20px;transform:translateX(-50%);display:flex;align-items:center;gap:12px;padding:10px 20px;border-radius:32px;background:rgba(24,24,27,.9)}
+.settings{position:absolute;top:68px;right:16px;width:320px;padding:16px;border-radius:12px;background:rgba(24,24,27,.94);display:flex;flex-direction:column;gap:6px;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+.settings h4{margin:0 0 6px;font-size:16px;color:#fff}
+.settings label{font-size:13px;color:#c8c8c8}
+.settings input[type=range]{width:100%;accent-color:var(--a-primary);margin:2px 0 8px}
+.settings .row{display:flex;align-items:center;justify-content:space-between}
+.snack{position:absolute;left:16px;bottom:16px;max-width:560px;padding:14px 16px;border-radius:4px;background:#e6e1e5;color:#313033;font-size:14px;box-shadow:0 4px 12px rgba(0,0,0,.4)}
+.scrim{position:absolute;inset:0;background:rgba(0,0,0,.55);display:grid;place-items:center}
+.dialog{width:380px;border-radius:28px;background:#2b2930;padding:24px;text-align:center;color:var(--a-on)}
+.dialog .ic{width:28px;height:28px;color:var(--a-primary);margin:0 auto 14px;display:block}
+.dialog p{margin:0 0 22px;font-size:20px;line-height:28px}
+.dialog button{all:unset;cursor:pointer;display:block;margin-top:8px;padding:12px;border-radius:24px;background:#3b3842;font-size:14px;font-weight:500}
+.dialog button:hover{filter:brightness(1.15)}
+[hidden]{display:none!important}
+
+/* side panels */
+.panels{display:grid;grid-template-columns:1.35fr 1fr;gap:12px}
+@media (max-width:620px){.panels{grid-template-columns:1fr}}
+.card{background:var(--card,#141414);border:1px solid var(--border,#2a2a2a);border-radius:var(--radius,10px);padding:14px 16px}
+.card h3{margin:0 0 2px;font-size:13px;font-weight:600}
+.card .sub{margin:0 0 10px;font-size:12px;color:var(--muted-foreground,#999)}
+.log{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;max-height:210px;overflow:auto;font-family:var(--font-mono,monospace);font-size:11.5px}
+.log li{display:flex;gap:8px;align-items:baseline;color:var(--foreground,#ddd);opacity:.62}
+.log li.live,.log li:last-child{opacity:1}
+.log .tag{flex:none;font-family:var(--font-sans,sans-serif);font-size:10.5px;font-weight:600;border-radius:4px;padding:1px 6px;background:var(--secondary,#222);color:var(--muted-foreground,#aaa)}
+.log .tag.mis{color:#fbbf24}.log .tag.adlib{color:#e879f9}.log .tag.skip{color:#38bdf8}.log .tag.mic{color:#4ade80}
+.log .empty{display:block;opacity:1;font-family:var(--font-sans,sans-serif);color:var(--muted-foreground,#999)}
+.keys{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:7px;font-size:12.5px;color:var(--muted-foreground,#999)}
+.keys b{color:var(--foreground,#eee);font-weight:500}
+.seg button[disabled]{opacity:.45;cursor:not-allowed}
+.micnote{margin:8px 0 0;font-size:12px;line-height:1.45;color:var(--warning,#fbbf24)}
+.src{margin-top:10px;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted-foreground,#999)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="bar">
+    <div class="seg" role="group" aria-label="View">
+      <button id="vTablet" aria-pressed="true">Tablet screen</button>
+      <button id="vGlass" aria-pressed="false">Seen through the glass</button>
+    </div>
+    <span class="hint">Galaxy Tab S8+ · landscape · 1280×800 dp</span>
+  </div>
+
+  <div class="device">
+    <div class="screen" id="screen">
+      <div class="lens" id="lens"></div>
+      <div class="app" id="app">
+
+        <!-- ============ EDITOR ============ -->
+        <section class="editor" id="editor">
+          <div class="topbar">
+            <div>
+              <div class="name">BeamPrompter</div>
+              <div class="status" id="status"></div>
+            </div>
+            <div class="actions">
+              <button class="btn text err" id="grantMic">Grant Mic</button>
+              <button class="btn text" id="importBtn"><svg class="ic s" viewBox="0 0 24 24"><path d="M20 6h-8l-2-2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm0 12H4V8h16v10z"/></svg>Import .txt</button>
+              <span style="width:8px"></span>
+              <button class="btn filled" id="promptBtn"><svg class="ic s" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>Prompt</button>
+              <input type="file" id="fileIn" accept=".txt,text/plain" hidden>
+            </div>
+          </div>
+          <div class="field"><textarea id="scriptIn" spellcheck="false" placeholder="Paste or import your script here..."></textarea></div>
+        </section>
+
+        <!-- ============ PROMPTER ============ -->
+        <section class="prompter" id="prompter" hidden>
+          <div class="viewport" id="viewport">
+            <div class="scroller" id="scroller"><div class="script" id="scriptText"></div></div>
+            <div class="eyeline" id="eyeline"><i class="ln"></i><i class="t l"></i><i class="t r"></i></div>
+          </div>
+
+          <div class="countdown" id="countdown" hidden><span id="countNum">3</span></div>
+
+          <div class="hud hud-top" id="hudTop">
+            <div class="l">
+              <button class="ibtn" id="backBtn" title="Back"><svg class="ic" viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg></button>
+              <div class="micdot" id="micdot"></div>
+              <div class="heard" id="heard"></div>
+            </div>
+            <div class="r">
+              <button class="chip" id="chipH"><svg class="ic s" viewBox="0 0 24 24"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>Mirror H</button>
+              <span style="width:8px"></span>
+              <button class="chip" id="chipV"><svg class="ic s" viewBox="0 0 24 24"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>Flip V</button>
+              <span style="width:8px"></span>
+              <button class="ibtn" id="tuneBtn" title="Settings"><svg class="ic" viewBox="0 0 24 24"><path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg></button>
+            </div>
+          </div>
+
+          <div class="hud hud-bottom" id="hudBottom">
+            <button class="ibtn" id="restartBtn" title="Restart"><svg class="ic" viewBox="0 0 24 24"><path d="M12 5V2L8 6l4 4V7c3.31 0 6 2.69 6 6 0 2.97-2.17 5.43-5 5.91v2.02c3.95-.49 7-3.85 7-7.93 0-4.42-3.58-8-8-8zm-6 8c0-1.65.67-3.15 1.76-4.24L6.34 7.34A7.95 7.95 0 0 0 4 13c0 4.08 3.05 7.44 7 7.93v-2.02c-2.83-.48-5-2.94-5-5.91z"/></svg></button>
+            <button class="btn tonal" id="syncBtn"></button>
+            <button class="btn go" id="startBtn"></button>
+            <button class="ibtn" id="hideBtn" title="Hide HUD" style="color:#c8c8c8"><svg class="ic" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 4.64 6.83l2.92 2.92A11.8 11.8 0 0 0 23 12c-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.74 2.74A11.8 11.8 0 0 0 1 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55A3 3 0 0 0 12 15c.22 0 .44-.03.65-.08l1.55 1.55A5 5 0 0 1 7.53 9.8zm4.31-.78 3.15 3.15.02-.16a3 3 0 0 0-3-3l-.17.01z"/></svg></button>
+          </div>
+
+          <div class="settings" id="settings" hidden>
+            <h4>Rig &amp; Text Settings</h4>
+            <label id="lFont"></label><input type="range" id="rFont" min="28" max="96" step="1">
+            <label id="lMargin"></label><input type="range" id="rMargin" min="16" max="220" step="1">
+            <label id="lEye"></label><input type="range" id="rEye" min="0.15" max="0.55" step="0.01">
+            <div class="row" id="wpmRow">
+              <label id="lWpm"></label>
+              <div style="display:flex">
+                <button class="ibtn" id="wpmDown"><svg class="ic" viewBox="0 0 24 24"><path d="M19 13H5v-2h14v2z"/></svg></button>
+                <button class="ibtn" id="wpmUp"><svg class="ic" viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg></button>
+              </div>
+            </div>
+          </div>
+
+          <div class="snack" id="snack" hidden></div>
+        </section>
+
+        <!-- Android runtime permission dialog -->
+        <div class="scrim" id="perm" hidden>
+          <div class="dialog">
+            <svg class="ic" viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.49 6-3.31 6-6.72h-1.7z"/></svg>
+            <p>Allow <b>BeamPrompter</b> to record audio?</p>
+            <button data-allow="1">While using the app</button>
+            <button data-allow="1">Only this time</button>
+            <button data-allow="0">Don’t allow</button>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+  <div class="panels">
+    <div class="card">
+      <h3>What the recognizer hears</h3>
+      <p class="sub">A simulated take with a misheard word, an ad-lib and a skipped line. Watch the prompter wait during the ad-lib and catch up after the skip.</p>
+      <ul class="log" id="log"><li class="empty">Press <b>Prompt</b>, then <b>Start (3s)</b>.</li></ul>
+      <div class="src" id="srcRow" hidden>
+        <span>Voice source:</span>
+        <div class="seg"><button id="srcSim" aria-pressed="true">Simulated take</button><button id="srcMic" aria-pressed="false">My microphone</button></div>
+      </div>
+      <p class="micnote" id="micNote" hidden></p>
+    </div>
+    <div class="card">
+      <h3>Try it</h3>
+      <p class="sub">The controls work the same way as on the tablet.</p>
+      <ul class="keys">
+        <li><kbd>Space</kbd> <kbd>Enter</kbd> <b>start / stop</b> (or a Bluetooth clicker)</li>
+        <li><kbd>↑</kbd> <kbd>↓</kbd> <b>nudge 10 words</b></li>
+        <li><kbd>R</kbd> <b>back to the top</b></li>
+        <li><b>Long-press a word</b> to jump there for a pickup</li>
+        <li><b>Tap the script</b> to hide or show the controls</li>
+        <li><b>Tune icon</b>: font size, margins, eye-line height</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+const $ = s => document.getElementById(s);
+const H = 800, W = 1280;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+const DEFAULT_SCRIPT = `Welcome back to the studio. Today we are testing our new offline voice-synced teleprompter running right on the Galaxy Tab S8 Plus.
+
+Because the speech recognition model runs completely offline on the tablet's processor, there is no internet latency and zero cloud subscription required.
+
+If you pause to catch your breath, or go off-script for a moment to add a quick side note, the prompter simply waits for you. The moment you pick back up on the script, the text glides smoothly back into sync with your eye line.`;
+
+/* ---------- VoiceSyncAligner (straight port of the Kotlin in the spec) ---------- */
+const WORD_RE = /[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)?/gu;
+const STOP = new Set("the a an and or but to of in on at for with is are was were be it this that i you we they he she so as by from".split(" "));
+const norm = w => w.toLowerCase().replace(/[^a-z0-9]/g, "");
+const tokenize = t => [...t.matchAll(WORD_RE)].map(m => norm(m[0])).filter(Boolean);
+const weight = w => STOP.has(w) ? 1.2 : w.length <= 3 ? 1.8 : 2.8;
+function lev(a, b) {
+  let p = Array.from({length: b.length + 1}, (_, i) => i), c = new Array(b.length + 1);
+  for (let i = 1; i <= a.length; i++) {
+    c[0] = i;
+    for (let j = 1; j <= b.length; j++) c[j] = Math.min(c[j-1] + 1, p[j] + 1, p[j-1] + (a[i-1] === b[j-1] ? 0 : 1));
+    [p, c] = [c, p];
+  }
+  return p[b.length];
+}
+function sim(a, b) { if (a === b) return 1; if (a.length < 3 || b.length < 3) return 0; return 1 - lev(a, b) / Math.max(a.length, b.length); }
+
+class Aligner {
+  load(raw) {
+    this.T = [];
+    for (const m of raw.matchAll(WORD_RE)) { const n = norm(m[0]); if (n) this.T.push({n, s: m.index, e: m.index + m[0].length}); }
+    this.reset(); return this.T;
+  }
+  reset() { this.cur = 0; this.hist = []; }
+  jump(i) { if (!this.T.length) return; this.cur = Math.max(0, Math.min(i, this.T.length - 1)); this.hist = []; }
+  update(partial, isEnd) {
+    const T = this.T; if (!T.length) return 0;
+    const words = tokenize(partial);
+    const combined = [...this.hist, ...words].slice(-4);
+    if (isEnd && words.length) for (const w of words) { this.hist.push(w); if (this.hist.length > 12) this.hist.shift(); }
+    if (!combined.length) return this.cur;
+    const ws = Math.max(0, this.cur - 2), we = Math.min(T.length - 1, this.cur + 18);
+    const last = combined[combined.length - 1];
+    let best = this.cur, bestScore = -Infinity;
+    for (let c = ws; c <= we; c++) {
+      const a = sim(last, T[c].n); if (a < 0.70) continue;
+      let score = weight(last) * a, sb = c - 1;
+      for (let k = combined.length - 2; k >= 0; k--) {
+        if (sb < ws) break;
+        const sw = combined[k], d = sim(sw, T[sb].n), sk = sb - 1 >= ws ? sim(sw, T[sb-1].n) * 0.85 : 0;
+        if (d >= 0.72 && d >= sk) { score += weight(sw) * d; sb -= 1; }
+        else if (sk >= 0.72) { score += weight(sw) * sk; sb -= 2; }
+      }
+      const delta = c - this.cur;
+      const pen = delta < 0 ? -delta * 0.65 : delta <= 2 ? 0 : (delta - 2) * 0.22;
+      if (score - pen > bestScore) { bestScore = score - pen; best = c; }
+    }
+    const jd = best - this.cur;
+    const th = (jd >= 0 && jd <= 2) ? 1.15 : (jd >= 3 && jd <= 6) ? 2.10 : jd > 6 ? 3.20 : 2.80;
+    if (bestScore >= th) this.cur = best;
+    return this.cur;
+  }
+}
+
+/* ---------- state ---------- */
+const aligner = new Aligner();
+const st = {
+  mode: "editor", script: DEFAULT_SCRIPT, tokens: [], idx: 0,
+  mh: true, mv: false, font: 54, margin: 48, eye: 0.30,
+  sync: "voice", wpm: 150, running: false, count: 0,
+  loading: true, ready: false, mic: false, level: 0, heard: "",
+  hud: true, settings: false, source: "sim", glass: false
+};
+st.tokens = aligner.load(st.script);
+let gen = 0;               // bumps to cancel any running loop
+let tokEls = [], gapEls = [], prevIdx = 0;
+
+/* ---------- scaling ---------- */
+const screen = $("screen"), app = $("app");
+function fit() {
+  const s = screen.clientWidth / W;
+  app.style.transform = `scale(${s})` + (st.glass ? ` translateX(${W}px) scaleX(-1)` : "");
+  $("lens").style.top = (st.eye * 100) + "%";
+}
+new ResizeObserver(fit).observe(screen);
+
+/* ---------- editor ---------- */
+const scriptIn = $("scriptIn");
+scriptIn.value = st.script;
+function renderEditor() {
+  const s = $("status");
+  if (st.loading) { s.textContent = "Loading FP32 Zipformer offline ASR..."; s.style.color = "var(--a-warn)"; }
+  else { s.textContent = `Offline ASR Ready • ${st.tokens.length} words`; s.style.color = "var(--a-ready)"; }
+  $("grantMic").hidden = st.mic;
+  $("promptBtn").disabled = !st.script.trim();
+}
+scriptIn.addEventListener("input", () => { st.script = scriptIn.value; st.tokens = aligner.load(st.script); st.idx = 0; renderEditor(); });
+$("importBtn").onclick = () => $("fileIn").click();
+$("fileIn").onchange = async e => { const f = e.target.files[0]; if (!f) return; scriptIn.value = await f.text(); scriptIn.dispatchEvent(new Event("input")); };
+$("grantMic").onclick = () => askMic();
+$("promptBtn").onclick = () => enterPrompter();
+setTimeout(() => { st.loading = false; st.ready = true; renderEditor(); }, 1600);
+
+/* ---------- permission dialog ---------- */
+let permResolve = null;
+function askMic() { $("perm").hidden = false; return new Promise(r => permResolve = r); }
+$("perm").querySelectorAll("button").forEach(b => b.onclick = () => {
+  const ok = b.dataset.allow === "1"; if (ok) st.mic = true;
+  $("perm").hidden = true; renderEditor(); permResolve && permResolve(ok); permResolve = null;
+});
+
+/* ---------- prompter ---------- */
+const scroller = $("scroller"), scriptText = $("scriptText"), viewport = $("viewport");
+const lh = () => st.font * 1.38;
+
+function enterPrompter() {
+  stop();
+  st.tokens = aligner.load(st.script); st.idx = 0; st.heard = "";
+  st.mode = "prompter"; $("editor").hidden = true; $("prompter").hidden = false;
+  renderScript(); layout(); renderHud(); settle();
+}
+function exitPrompter() { stop(); st.mode = "editor"; $("prompter").hidden = true; $("editor").hidden = false; st.settings = false; renderSettings(); }
+
+function renderScript() {
+  scriptText.textContent = ""; tokEls = []; gapEls = [];
+  const s = st.script, frag = document.createDocumentFragment(); let pos = 0;
+  st.tokens.forEach((t, i) => {
+    if (t.s > pos) { const g = document.createElement("span"); g.textContent = s.slice(pos, t.s); gapEls[i] = g; frag.append(g); }
+    const w = document.createElement("span"); w.textContent = s.slice(t.s, t.e); w.dataset.i = i; tokEls[i] = w; frag.append(w); pos = t.e;
+  });
+  if (pos < s.length) { const g = document.createElement("span"); g.textContent = s.slice(pos); gapEls[st.tokens.length] = g; frag.append(g); }
+  scriptText.append(frag); prevIdx = 0; paint(st.idx, 0, st.tokens.length);
+}
+function paint(idx, lo = Math.min(prevIdx, idx), hi = Math.max(prevIdx, idx)) {
+  for (let i = lo; i <= hi; i++) { const t = tokEls[i]; if (t) t.className = i < idx ? "s" : i === idx ? "a" : ""; }
+  for (let k = lo; k <= hi + 1; k++) { const g = gapEls[k]; if (g) g.className = k <= idx ? "s" : ""; }
+  prevIdx = idx;
+}
+function layout() {
+  const top = H * st.eye - lh() / 2;
+  scroller.style.padding = `${top}px ${st.margin}px ${H - top}px`;
+  scriptText.style.fontSize = st.font + "px";
+  scriptText.style.lineHeight = lh() + "px";
+  $("eyeline").style.top = (H * st.eye) + "px";
+  const m = `scale(${st.mh ? -1 : 1},${st.mv ? -1 : 1})`;
+  viewport.style.transform = m; $("countNum").style.transform = m;
+  fit();
+}
+function scrollToActive() {
+  const t = tokEls[st.idx];
+  const top = t ? t.offsetTop - (lh() - t.offsetHeight) / 2 : 0;
+  scroller.style.transform = `translateY(${-top}px)`;
+}
+function settle() { scroller.style.transition = "none"; scrollToActive(); scroller.offsetHeight; scroller.style.transition = ""; }
+function setIdx(i) { if (i === st.idx) return; st.idx = i; paint(i); scrollToActive(); }
+
+function renderHud() {
+  const voice = st.sync === "voice";
+  const dot = $("micdot"), size = 10 + st.level * 12;
+  dot.style.width = dot.style.height = size + "px";
+  dot.style.background = st.running && voice ? "var(--a-ready)" : st.running ? "var(--a-active)" : "#444";
+  $("heard").textContent = st.heard && voice ? "Heard: " + st.heard.slice(-36)
+    : voice ? "Voice Sync Ready (Long-press word to jump)" : `Manual ${st.wpm} WPM`;
+  $("chipH").setAttribute("aria-pressed", st.mh); $("chipV").setAttribute("aria-pressed", st.mv);
+  $("syncBtn").innerHTML = voice
+    ? `<svg class="ic s" viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.49 6-3.31 6-6.72h-1.7z"/></svg>Voice`
+    : `<svg class="ic s" viewBox="0 0 24 24"><path d="m20.38 8.57-1.23 1.85a8 8 0 0 1-.22 7.58H5.07A8 8 0 0 1 15.58 6.85l1.85-1.23A10 10 0 0 0 3.35 19a2 2 0 0 0 1.72 1h13.85a2 2 0 0 0 1.74-1 10 10 0 0 0-.27-10.44zm-9.79 6.84a2 2 0 0 0 2.83 0l5.66-8.49-8.49 5.66a2 2 0 0 0 0 2.83z"/></svg>${st.wpm} WPM`;
+  const sb = $("startBtn"), on = st.running || st.count > 0;
+  sb.classList.toggle("on", on);
+  sb.innerHTML = on ? `<svg class="ic s" viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg>Stop`
+                    : `<svg class="ic s" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>Start (3s)`;
+  $("hudTop").classList.toggle("off", !st.hud); $("hudBottom").classList.toggle("off", !st.hud);
+  $("countdown").hidden = st.count <= 0; $("countNum").textContent = st.count;
+}
+function renderSettings() {
+  $("settings").hidden = !st.settings;
+  $("rFont").value = st.font; $("lFont").textContent = `Font Size: ${st.font} sp`;
+  $("rMargin").value = st.margin; $("lMargin").textContent = `Side Margins: ${st.margin} dp`;
+  $("rEye").value = st.eye; $("lEye").textContent = `Eye-Line Height: ${Math.round(st.eye * 100)}%`;
+  $("wpmRow").hidden = st.sync !== "manual"; $("lWpm").textContent = `Manual Speed: ${st.wpm} WPM`;
+}
+let snackT;
+function snack(msg) { const s = $("snack"); s.textContent = msg; s.hidden = false; clearTimeout(snackT); snackT = setTimeout(() => s.hidden = true, 3500); }
+
+/* HUD wiring */
+$("backBtn").onclick = exitPrompter;
+$("chipH").onclick = () => { st.mh = !st.mh; layout(); renderHud(); };
+$("chipV").onclick = () => { st.mv = !st.mv; layout(); renderHud(); };
+$("tuneBtn").onclick = () => { st.settings = !st.settings; renderSettings(); };
+$("restartBtn").onclick = resetToTop;
+$("hideBtn").onclick = () => { st.hud = false; renderHud(); };
+$("syncBtn").onclick = () => {
+  const was = st.running; if (was) stop();
+  st.sync = st.sync === "voice" ? "manual" : "voice"; renderHud(); renderSettings();
+  if (was) start(false);
+};
+$("startBtn").onclick = () => toggle(!st.running);
+$("rFont").oninput = e => { st.font = +e.target.value; layout(); settle(); renderSettings(); };
+$("rMargin").oninput = e => { st.margin = +e.target.value; layout(); settle(); renderSettings(); };
+$("rEye").oninput = e => { st.eye = +e.target.value; layout(); settle(); renderSettings(); };
+$("wpmDown").onclick = () => { st.wpm = Math.max(60, st.wpm - 10); renderSettings(); renderHud(); };
+$("wpmUp").onclick = () => { st.wpm = Math.min(320, st.wpm + 10); renderSettings(); renderHud(); };
+
+/* tap = toggle HUD, long-press = jump */
+let pressT = null, pressed = false, downXY = null;
+viewport.addEventListener("pointerdown", e => {
+  pressed = false; downXY = [e.clientX, e.clientY];
+  pressT = setTimeout(() => {
+    pressed = true;
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    const w = el && el.closest && el.closest("[data-i]");
+    if (w) jumpTo(+w.dataset.i);
+  }, 480);
+});
+viewport.addEventListener("pointermove", e => { if (downXY && Math.hypot(e.clientX - downXY[0], e.clientY - downXY[1]) > 10) clearTimeout(pressT); });
+viewport.addEventListener("pointerup", () => { clearTimeout(pressT); if (!pressed && downXY) { st.hud = !st.hud; renderHud(); } downXY = null; });
+viewport.addEventListener("contextmenu", e => e.preventDefault());
+
+document.addEventListener("keydown", e => {
+  if (st.mode !== "prompter" || e.target.closest("textarea,input")) return;
+  if (e.key === " " || e.key === "Enter") { e.preventDefault(); toggle(false); }
+  else if (e.key === "ArrowDown" || e.key === "PageDown") { e.preventDefault(); nudge(10); }
+  else if (e.key === "ArrowUp" || e.key === "PageUp") { e.preventDefault(); nudge(-10); }
+  else if (e.key === "r" || e.key === "R") resetToTop();
+});
+
+function jumpTo(i) { aligner.jump(i); setIdx(aligner.cur); restartVoiceIfRunning(); }
+function nudge(d) { if (!st.tokens.length) return; jumpTo(Math.max(0, Math.min(st.tokens.length - 1, st.idx + d))); }
+function resetToTop() { aligner.reset(); st.heard = ""; setIdx(0); renderHud(); restartVoiceIfRunning(); }
+
+/* ---------- run control ---------- */
+async function toggle(withCountdown) {
+  if (st.running || st.count > 0) { stop(); return; }
+  if (st.sync === "voice" && !st.mic) { if (!(await askMic())) return; }
+  start(withCountdown);
+}
+async function start(withCountdown) {
+  const g = ++gen;
+  if (withCountdown) {
+    for (let s = 3; s >= 1; s--) { st.count = s; renderHud(); await sleep(1000); if (g !== gen) return; }
+    st.count = 0;
+  }
+  st.running = true; renderHud();
+  if (st.sync === "manual") runManual(g);
+  else if (st.source === "mic") runMic(g);
+  else runSim(g);
+}
+function stop() { gen++; st.running = false; st.count = 0; st.level = 0; stopMic(); renderHud(); }
+function restartVoiceIfRunning() {
+  if (st.running && st.sync === "voice" && st.source === "sim") { const g = ++gen; runSim(g); }
+}
+async function runManual(g) {
+  while (g === gen) {
+    await sleep(Math.max(150, 60000 / st.wpm)); if (g !== gen) return;
+    if (st.idx < st.tokens.length - 1) { aligner.jump(st.idx + 1); setIdx(st.idx + 1); }
+    else { stop(); return; }
+  }
+}
+function feed(text, isEnd) {
+  if (!text && !isEnd) return;
+  const n = aligner.update(text, isEnd);
+  if (text) st.heard = text;
+  setIdx(n); renderHud();
+  if (st.idx >= st.tokens.length - 1 && isEnd) setTimeout(() => { if (st.running) stop(); }, 600);
+}
+
+/* ---------- simulated Zipformer take ---------- */
+function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function buildTake(from) {
+  const T = st.tokens, s = st.script, total = T.length, r = rng(11), out = [];
+  const raw = i => s.slice(T[i].s, T[i].e).toUpperCase();
+  let i = from, chunkNo = 0, adlib = false, skipped = false, pendingSkip = 0;
+  const skipAt = from + Math.max(28, Math.floor((total - from) * 0.5));
+  while (i < total) {
+    if (!adlib && i - from >= 12) {
+      out.push({tag: "adlib", label: "ad-lib · holds", words: "HONESTLY GUYS STILL CANNOT BELIEVE HOW SNAPPY EVERYTHING FEELS".split(" ")});
+      adlib = true;
+    }
+    if (!skipped && i >= skipAt && total - i > 12) { pendingSkip = 6; i += 6; skipped = true; }
+    let end = Math.min(total - 1, i + 4 + Math.floor(r() * 5));
+    for (let j = i; j < end; j++) { const gap = s.slice(T[j].e, T[j + 1] ? T[j + 1].s : s.length); if (/[.!?,]/.test(gap) && j - i >= 3) { end = j; break; } }
+    const words = []; for (let j = i; j <= end; j++) words.push(raw(j));
+    const u = {tag: "", label: "", words};
+    if (pendingSkip) { u.tag = "skip"; u.label = `skipped ${pendingSkip} words · catches up`; pendingSkip = 0; }
+    else if (chunkNo === 1 || chunkNo === 6) {
+      let k = -1; words.forEach((w, n) => { if (w.length >= 7 && (k < 0 || w.length > words[k].length)) k = n; });
+      if (k >= 0) { const w = words[k]; words[k] = w.endsWith("S") ? w.slice(0, -1) : w + "S"; u.tag = "mis"; u.label = `misheard ${w.toLowerCase()}`; }
+    }
+    out.push(u); chunkNo++; i = end + 1;
+  }
+  return out;
+}
+const logEl = $("log");
+function logClear() { logEl.textContent = ""; }
+function logAdd(tag, label) {
+  const li = document.createElement("li"); li.className = "live";
+  li.innerHTML = (label ? `<span class="tag ${tag}">${label}</span>` : "") + `<span class="tx"></span>`;
+  logEl.append(li); logEl.scrollTop = logEl.scrollHeight; return li;
+}
+async function runSim(g) {
+  const from = st.idx === 0 ? 0 : st.idx + 1;
+  if (from >= st.tokens.length) { snack("End of script. Press restart to go back to the top."); stop(); return; }
+  const take = buildTake(from); logClear();
+  for (const u of take) {
+    const li = logAdd(u.tag, u.label), tx = li.querySelector(".tx"), said = [];
+    for (const w of u.words) {
+      await sleep(330 + Math.random() * 140); if (g !== gen) return;
+      said.push(w); tx.textContent = said.join(" ");
+      st.level = .35 + Math.random() * .5; feed(said.join(" "), false);
+    }
+    await sleep(240); if (g !== gen) return;
+    feed(said.join(" "), true); li.classList.remove("live");
+    st.level = .03; renderHud();
+    await sleep(450 + Math.random() * 350); if (g !== gen) return;
+  }
+  if (g === gen) stop();
+}
+
+/* ---------- optional: real mic via browser speech (preview only) ---------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null;
+// The "Allow" dialog inside the tablet only stands in for Android's prompt. The browser has its
+// own microphone permission, and an embedded preview frame is often not allowed to ask for it.
+const MIC_BLOCKED_NOTE = "This preview isn't allowed to use your microphone, so the “Allow” in the mockup can't pass it through. Open design/mockup.html in Chrome or Edge to try it with your voice.";
+const policy = document.permissionsPolicy || document.featurePolicy;
+const micAllowedHere = !policy || policy.allowsFeature("microphone");
+if (SR) $("srcRow").hidden = false;
+if (SR && !micAllowedHere) micBlocked(false);
+function micBlocked(fromError) {
+  $("srcMic").disabled = true; $("micNote").textContent = MIC_BLOCKED_NOTE; $("micNote").hidden = false;
+  if (st.source === "mic") setSource("sim");
+  if (fromError) snack("Microphone blocked by the browser. Switched back to the simulated take.");
+}
+$("srcSim").onclick = () => setSource("sim");
+$("srcMic").onclick = () => setSource("mic");
+function setSource(s) { if (st.running) stop(); st.source = s; $("srcSim").setAttribute("aria-pressed", s === "sim"); $("srcMic").setAttribute("aria-pressed", s === "mic"); }
+function runMic(g) {
+  logClear(); const li = logAdd("mic", "your mic"); li.querySelector(".tx").textContent = "listening…";
+  rec = new SR(); rec.lang = "en-US"; rec.continuous = true; rec.interimResults = true;
+  let cur = li;
+  rec.onresult = e => {
+    const r = e.results[e.results.length - 1], text = r[0].transcript.trim();
+    cur.querySelector(".tx").textContent = text.toUpperCase(); st.level = .6; feed(text, r.isFinal);
+    if (r.isFinal) { cur.classList.remove("live"); cur = logAdd("mic", "your mic"); }
+  };
+  rec.onerror = e => {
+    if (e.error === "no-speech" || e.error === "aborted") return;
+    stop();
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") micBlocked(true);
+    else if (e.error === "network") snack("Browser speech recognition needs an internet connection (the tablet app won't).");
+    else snack("Microphone: " + e.error);
+  };
+  rec.onend = () => { if (g === gen && st.running) try { rec.start(); } catch (_) {} };
+  try { rec.start(); } catch (err) { stop(); micBlocked(true); }
+}
+function stopMic() { if (rec) { const r = rec; rec = null; r.onend = null; try { r.stop(); } catch (_) {} } }
+
+/* ---------- page view toggle ---------- */
+$("vTablet").onclick = () => { st.glass = false; screen.classList.remove("glass"); $("vTablet").setAttribute("aria-pressed", true); $("vGlass").setAttribute("aria-pressed", false); fit(); };
+$("vGlass").onclick = () => { st.glass = true; screen.classList.add("glass"); $("vGlass").setAttribute("aria-pressed", true); $("vTablet").setAttribute("aria-pressed", false); fit(); };
+
+renderEditor(); renderSettings(); renderHud(); fit();
+
+/* deep link for previews: #prompter opens straight into the prompter mid-take */
+if (location.hash === "#prompter") { st.loading = false; renderEditor(); enterPrompter(); aligner.jump(23); st.idx = 0; setIdx(23); st.heard = "BECAUSE THE SPEECH RECOGNITION MODEL RUNS"; renderHud(); settle(); }
+})();
+</script>
+</body>
+</html>

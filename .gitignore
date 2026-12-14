@@ -1,0 +1,18 @@
+# Gradle / Android Studio
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Downloaded by scripts/fetch-deps.sh: too large for git
+app/libs/
+app/src/main/assets/model/
+
+# OS
+.DS_Store
+Thumbs.db

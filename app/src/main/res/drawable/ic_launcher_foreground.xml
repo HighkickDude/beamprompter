@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- White "B" centred in the 108dp adaptive-icon canvas (inside the 66dp safe zone). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M35,30 H59 C66,30 71,35 71,42 C71,46.5 69,49.5 65.5,51.3 C70.5,53 74,57 74,63 C74,71 68.5,78 60,78 H35 Z
+            M45,38 V48 H57.5 C60.5,48 62,46 62,43 C62,40 60.5,38 57.5,38 Z
+            M45,56 V70 H59 C62.5,70 64.5,67.5 64.5,63 C64.5,58.5 62.5,56 59,56 Z" />
+</vector>
