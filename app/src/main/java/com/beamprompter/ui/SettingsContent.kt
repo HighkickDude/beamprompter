@@ -212,7 +212,17 @@ fun MicrophoneSettings(state: UiState, viewModel: AppViewModel) {
         ChoiceSetting("Processing", AudioSourceChoice.entries, s.audioSource, { it.label }) { v ->
             viewModel.updateSettings { it.copy(audioSource = v) }
         }
-        Hint("Speech suits most mics. Try Raw for a lavalier that already sounds clean.")
+        Hint(s.audioSource.detail)
+        if (s.audioSource == AudioSourceChoice.UNPROCESSED && !state.supportsUnprocessed) {
+            Text(
+                "This device doesn't offer a raw path, so Android applies its usual processing instead.",
+                color = BeamColors.Warn, fontSize = 13.sp
+            )
+        }
+        if (state.mics.firstOrNull { it.id == s.micDeviceId }?.isBluetooth == true) {
+            Hint("Bluetooth headsets always use the phone-call path, with its echo cancelling and noise suppression, whatever is set here.")
+        }
+        Hint("Use Test microphone below while speaking at your normal distance: aim for the bar to reach about the middle, never the end.")
 
         Spacer(Modifier.width(4.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -247,7 +257,6 @@ fun GitHubAccessSettings(state: UiState, viewModel: AppViewModel) {
     var token by remember { mutableStateOf(state.settings.githubToken) }
     SettingsSection(
         "GitHub access",
-        initiallyExpanded = !state.hasToken,
         summary = if (state.hasToken) "Token saved" else "Needs a token"
     ) {
         Hint(

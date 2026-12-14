@@ -79,6 +79,7 @@ data class UiState(
     val lastHeardText: String = "",
     val mics: List<MicOption> = emptyList(),
     val micTestLevel: Float? = null,
+    val supportsUnprocessed: Boolean = true,
 
     /** Total memory of this device, to flag models that may be too heavy for it. */
     val deviceRamGb: Float = 8f,
@@ -152,7 +153,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val memory = ActivityManager.MemoryInfo().also {
             (app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(it)
         }
-        _ui.update { it.copy(canInstallUpdates = updater.canInstall(), deviceRamGb = memory.totalMem / 1e9f) }
+        _ui.update {
+            it.copy(
+                canInstallUpdates = updater.canInstall(),
+                deviceRamGb = memory.totalMem / 1e9f,
+                supportsUnprocessed = micDevices.supportsUnprocessed
+            )
+        }
 
         prepareSpeechModel()
         if (settings.hasTokenAndAutoCheck()) checkForUpdates(auto = true)

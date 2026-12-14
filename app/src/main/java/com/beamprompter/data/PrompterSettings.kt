@@ -32,11 +32,32 @@ enum class MarkerShape(val label: String) { TRIANGLE("Arrow"), CHEVRON("Chevron"
 
 enum class MarkerSides(val label: String) { BOTH("Both sides"), LEFT("Left"), RIGHT("Right") }
 
-enum class AudioSourceChoice(val label: String, val source: Int) {
-    SPEECH("Speech", MediaRecorder.AudioSource.VOICE_RECOGNITION),
-    UNPROCESSED("Raw", MediaRecorder.AudioSource.UNPROCESSED),
-    MIC("Standard", MediaRecorder.AudioSource.MIC),
-    CAMCORDER("Camcorder", MediaRecorder.AudioSource.CAMCORDER)
+/**
+ * Which of Android's capture paths to record from. Each one tells the tablet's audio chip how much
+ * of its own clean-up (automatic gain, noise suppression, mic selection) to apply before the app
+ * hears anything.
+ */
+enum class AudioSourceChoice(val label: String, val source: Int, val detail: String) {
+    SPEECH(
+        "Speech", MediaRecorder.AudioSource.VOICE_RECOGNITION,
+        "Android's path for speech recognition: an even level with little or no noise suppression, so words " +
+            "aren't smeared. Best for the built-in mics and most external ones."
+    ),
+    UNPROCESSED(
+        "Raw", MediaRecorder.AudioSource.UNPROCESSED,
+        "The microphone exactly as it is: no gain control and no noise suppression. Quieter, and room noise " +
+            "comes through. Best for a good lavalier or wireless mic close to your mouth."
+    ),
+    MIC(
+        "Standard", MediaRecorder.AudioSource.MIC,
+        "The everyday recording path. Most devices apply their own automatic gain and noise suppression, which " +
+            "helps in a noisy room but can make the level pump and clip quiet word endings."
+    ),
+    CAMCORDER(
+        "Camcorder", MediaRecorder.AudioSource.CAMCORDER,
+        "Tuned for filming: prefers the mic beside the camera and may reduce wind noise. Try it if you " +
+            "stand behind the tablet's camera side."
+    )
 }
 
 data class PrompterSettings(

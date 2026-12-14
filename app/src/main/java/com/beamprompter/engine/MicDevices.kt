@@ -20,6 +20,10 @@ class MicDevices(context: Context) {
         .map { MicOption(it.id, labelFor(it), it.isBluetooth()) }
         .distinctBy { it.label to it.id }
 
+    /** Whether this device offers the Raw (unprocessed) capture path; not every device does. */
+    val supportsUnprocessed: Boolean
+        get() = audioManager.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true"
+
     fun find(id: Int): AudioDeviceInfo? =
         if (id == 0) null else audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull { it.id == id }
 

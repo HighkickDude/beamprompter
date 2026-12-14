@@ -545,11 +545,20 @@ private fun EyeLineGuide(s: PrompterSettings, lineHeightPx: Float, modifier: Mod
             )
         }
         if (showLine) {
-            drawLine(
+            // The line stops a little short of each marker (or of the screen edge when a side has no
+            // marker), so it never runs through a marker or touches the edges.
+            val gap = maxOf(with(density) { 6.dp.toPx() }, markerPx * 0.35f)
+            val reach = markerReach(s.markerShape, markerPx)
+            val leftMarker = showMarkers && s.markerSides != MarkerSides.RIGHT
+            val rightMarker = showMarkers && s.markerSides != MarkerSides.LEFT
+            val startX = (if (leftMarker) reach else 0f) + gap
+            val endX = size.width - (if (rightMarker) reach else 0f) - gap
+            if (endX > startX) drawLine(
                 color = color.copy(alpha = s.eyeLineOpacity),
-                start = Offset(0f, y),
-                end = Offset(size.width, y),
+                start = Offset(startX, y),
+                end = Offset(endX, y),
                 strokeWidth = thicknessPx,
+                cap = StrokeCap.Round,
                 pathEffect = if (s.eyeLineDashed) PathEffect.dashPathEffect(floatArrayOf(thicknessPx * 6, thicknessPx * 4)) else null
             )
         }
@@ -558,6 +567,14 @@ private fun EyeLineGuide(s: PrompterSettings, lineHeightPx: Float, modifier: Mod
             if (s.markerSides != MarkerSides.LEFT) drawMarker(s.markerShape, edgeX = size.width, inward = -1f, y, markerPx, color)
         }
     }
+}
+
+/** How far a marker reaches in from the screen edge. */
+private fun markerReach(shape: MarkerShape, sizePx: Float): Float = when (shape) {
+    MarkerShape.TRIANGLE -> sizePx
+    MarkerShape.CHEVRON -> sizePx + sizePx * 0.11f // half the stroke width past the tip
+    MarkerShape.DOT -> sizePx // centre at 0.6, radius 0.4
+    MarkerShape.BAR -> sizePx * 1.4f
 }
 
 /** Draws one marker at a screen edge; [inward] is +1 on the left edge and -1 on the right. */

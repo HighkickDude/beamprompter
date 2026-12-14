@@ -1,7 +1,12 @@
 package com.beamprompter.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,7 +29,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
@@ -51,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -67,14 +72,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** A titled group of settings that starts collapsed; tap the title to open it. */
+/** A titled group of settings; tap the title to fold or unfold it. */
 @Composable
 fun SettingsSection(
     title: String,
-    initiallyExpanded: Boolean = false,
+    initiallyExpanded: Boolean = true,
     summary: String? = null,
     content: @Composable () -> Unit
 ) {
@@ -100,19 +106,35 @@ fun SettingsSection(
                     Text(summary, color = BeamColors.Label, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            Icon(
-                if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                contentDescription = if (expanded) "Collapse $title" else "Expand $title",
-                tint = BeamColors.Label
-            )
+            FoldChevron(expanded, title)
         }
-        AnimatedVisibility(visible = expanded, enter = expandVertically(), exit = shrinkVertically()) {
+        AnimatedVisibility(visible = expanded, enter = FoldEnter, exit = FoldExit) {
             Column(Modifier.padding(start = 4.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 content()
             }
         }
         HorizontalDivider(color = BeamColors.Divider)
     }
+}
+
+// Folding: one short, eased motion. Height and fade move together; no spring overshoot or bounce.
+private val FoldSpec = tween<IntSize>(durationMillis = 220, easing = FastOutSlowInEasing)
+private val FoldEnter = expandVertically(FoldSpec, expandFrom = Alignment.Top) + fadeIn(tween(180, delayMillis = 40))
+private val FoldExit = shrinkVertically(FoldSpec, shrinkTowards = Alignment.Top) + fadeOut(tween(120))
+
+@Composable
+private fun FoldChevron(expanded: Boolean, title: String) {
+    val rotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = tween(220, easing = FastOutSlowInEasing),
+        label = "chevron"
+    )
+    Icon(
+        Icons.Default.ExpandMore,
+        contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+        tint = BeamColors.Label,
+        modifier = Modifier.rotate(rotation)
+    )
 }
 
 /** A smaller collapsible group inside a section. */
@@ -132,13 +154,9 @@ fun SubSection(title: String, detail: String?, initiallyExpanded: Boolean = fals
                 Text(title, color = Color.White, fontWeight = FontWeight.SemiBold)
                 detail?.let { Text(it, color = BeamColors.Label, fontSize = 12.sp) }
             }
-            Icon(
-                if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                contentDescription = if (expanded) "Collapse $title" else "Expand $title",
-                tint = BeamColors.Label
-            )
+            FoldChevron(expanded, title)
         }
-        AnimatedVisibility(visible = expanded, enter = expandVertically(), exit = shrinkVertically()) {
+        AnimatedVisibility(visible = expanded, enter = FoldEnter, exit = FoldExit) {
             Column { content() }
         }
     }
