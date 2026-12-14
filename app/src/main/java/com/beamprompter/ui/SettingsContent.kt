@@ -56,6 +56,8 @@ import com.beamprompter.data.AudioSourceChoice
 import com.beamprompter.data.EyeLineStyle
 import com.beamprompter.data.FontChoice
 import com.beamprompter.data.HighlightStyle
+import com.beamprompter.data.MarkerShape
+import com.beamprompter.data.MarkerSides
 import com.beamprompter.data.PrompterSettings
 import com.beamprompter.data.SyncMode
 import com.beamprompter.data.TextAlignChoice
@@ -73,7 +75,7 @@ import kotlin.math.roundToInt
 
 @Composable
 fun TextSettings(s: PrompterSettings, update: ((PrompterSettings) -> PrompterSettings) -> Unit) {
-    SettingsSection("Text") {
+    SettingsSection("Text", summary = "${s.fontSizeSp.roundToInt()} sp · ${s.font.label} · ${s.weight.label} · ${s.textAlign.label}") {
         SliderSetting("Font size", "${s.fontSizeSp.roundToInt()} sp", s.fontSizeSp, 24f..160f,
             { v -> update { it.copy(fontSizeSp = v.roundToInt().toFloat()) } })
         SliderSetting("Line spacing", "%.2f×".format(s.lineSpacing), s.lineSpacing, 1.0f..2.4f,
@@ -89,24 +91,52 @@ fun TextSettings(s: PrompterSettings, update: ((PrompterSettings) -> PrompterSet
 
 @Composable
 fun LayoutSettings(s: PrompterSettings, update: ((PrompterSettings) -> PrompterSettings) -> Unit) {
-    SettingsSection("Layout") {
+    SettingsSection("Layout", summary = "Margins ${s.sideMarginDp.roundToInt()} dp") {
         SliderSetting("Side margins", "${s.sideMarginDp.roundToInt()} dp", s.sideMarginDp, 0f..480f,
             { v -> update { it.copy(sideMarginDp = (v / 4).roundToInt() * 4f) } })
-        SliderSetting("Eye-line height", "${(s.eyeLineRatio * 100).roundToInt()}%", s.eyeLineRatio, 0.10f..0.80f,
-            { v -> update { it.copy(eyeLineRatio = (v * 100).roundToInt() / 100f) } })
-        ChoiceSetting("Eye-line marker", EyeLineStyle.entries, s.eyeLineStyle, { it.label }) { v -> update { it.copy(eyeLineStyle = v) } }
         SwitchSetting("Progress bar", s.showProgress, { v -> update { it.copy(showProgress = v) } },
             detail = "A thin bar along the bottom showing how far through the script you are")
     }
 }
 
 @Composable
+fun EyeLineSettings(s: PrompterSettings, update: ((PrompterSettings) -> PrompterSettings) -> Unit) {
+    SettingsSection("Eye-line", summary = "${(s.eyeLineRatio * 100).roundToInt()}% from the top · ${s.eyeLineStyle.label}") {
+        SliderSetting("Height", "${(s.eyeLineRatio * 100).roundToInt()}% from the top", s.eyeLineRatio, 0.10f..0.80f,
+            { v -> update { it.copy(eyeLineRatio = (v * 100).roundToInt() / 100f) } })
+        Hint("Set it so the markers sit level with the camera lens. The line you're reading stays there.")
+        ChoiceSetting("Show", EyeLineStyle.entries, s.eyeLineStyle, { it.label }) { v -> update { it.copy(eyeLineStyle = v) } }
+        ColorSetting("Color", ColorPresets.eyeLine, s.eyeLineColor) { v -> update { it.copy(eyeLineColor = v) } }
+        val markers = s.eyeLineStyle == EyeLineStyle.LINE_AND_ARROWS || s.eyeLineStyle == EyeLineStyle.ARROWS
+        val line = s.eyeLineStyle == EyeLineStyle.LINE_AND_ARROWS || s.eyeLineStyle == EyeLineStyle.LINE
+        if (markers) {
+            ChoiceSetting("Marker shape", MarkerShape.entries, s.markerShape, { it.label }) { v -> update { it.copy(markerShape = v) } }
+            ChoiceSetting("Markers on", MarkerSides.entries, s.markerSides, { it.label }) { v -> update { it.copy(markerSides = v) } }
+            SliderSetting("Marker size", "${s.markerSizeDp.roundToInt()} dp", s.markerSizeDp, 8f..48f,
+                { v -> update { it.copy(markerSizeDp = v.roundToInt().toFloat()) } })
+        }
+        if (line) {
+            SliderSetting("Line thickness", "${s.eyeLineThicknessDp.roundToInt()} dp", s.eyeLineThicknessDp, 1f..8f,
+                { v -> update { it.copy(eyeLineThicknessDp = v.roundToInt().toFloat()) } }, steps = 6)
+            SliderSetting("Line strength", "${(s.eyeLineOpacity * 100).roundToInt()}%", s.eyeLineOpacity, 0.1f..1f,
+                { v -> update { it.copy(eyeLineOpacity = (v * 20).roundToInt() / 20f) } })
+            SwitchSetting("Dashed line", s.eyeLineDashed, { v -> update { it.copy(eyeLineDashed = v) } })
+        }
+        SwitchSetting("Reading band", s.readingBand, { v -> update { it.copy(readingBand = v) } },
+            detail = "A faint band one line tall across the eye-line")
+    }
+}
+
+@Composable
 fun ColorSettings(s: PrompterSettings, update: ((PrompterSettings) -> PrompterSettings) -> Unit) {
-    SettingsSection("Colors & highlight") {
+    SettingsSection("Colors & highlight", summary = "Current word: " +
+        (s.highlightStyles.sortedBy { it.ordinal }.joinToString(" + ") { it.label }.ifEmpty { "off" })) {
         ColorSetting("Text", ColorPresets.text, s.textColor) { v -> update { it.copy(textColor = v) } }
         ColorSetting("Background", ColorPresets.background, s.backgroundColor) { v -> update { it.copy(backgroundColor = v) } }
-        ChoiceSetting("Current word", HighlightStyle.entries, s.highlightStyle, { it.label }) { v -> update { it.copy(highlightStyle = v) } }
-        if (s.highlightStyle != HighlightStyle.NONE) {
+        MultiChoiceSetting("Current word", HighlightStyle.entries, s.highlightStyles, { it.label }) { v ->
+            update { it.copy(highlightStyles = v) }
+        }
+        if (s.highlightStyles.isNotEmpty()) {
             ColorSetting("Highlight color", ColorPresets.highlight, s.highlightColor) { v -> update { it.copy(highlightColor = v) } }
         }
         ColorSetting("[Cues]", ColorPresets.cue, s.cueColor) { v -> update { it.copy(cueColor = v) } }
@@ -118,7 +148,11 @@ fun ColorSettings(s: PrompterSettings, update: ((PrompterSettings) -> PrompterSe
 
 @Composable
 fun PlaybackSettings(s: PrompterSettings, update: ((PrompterSettings) -> PrompterSettings) -> Unit) {
-    SettingsSection("Playback") {
+    SettingsSection(
+        "Playback",
+        summary = (if (s.syncMode == SyncMode.VOICE_SYNC) "Follows your voice" else "Fixed ${s.manualWpm} WPM") +
+            " · countdown " + (if (s.countdownEnabled) "${s.countdownSeconds} s" else "off")
+    ) {
         ChoiceSetting("Scrolling", SyncMode.entries, s.syncMode,
             { if (it == SyncMode.VOICE_SYNC) "Follow my voice" else "Fixed speed" }) { v -> update { it.copy(syncMode = v) } }
         if (s.syncMode == SyncMode.MANUAL_WPM) {
@@ -138,7 +172,11 @@ fun PlaybackSettings(s: PrompterSettings, update: ((PrompterSettings) -> Prompte
 
 @Composable
 fun MirrorSettings(s: PrompterSettings, update: ((PrompterSettings) -> PrompterSettings) -> Unit) {
-    SettingsSection("Mirror") {
+    SettingsSection(
+        "Mirror",
+        summary = listOfNotNull("Horizontal".takeIf { s.mirrorHorizontal }, "Vertical flip".takeIf { s.mirrorVertical })
+            .joinToString(" + ").ifEmpty { "Off" }
+    ) {
         SwitchSetting("Mirror horizontally", s.mirrorHorizontal, { v -> update { it.copy(mirrorHorizontal = v) } },
             detail = "On for a standard 45° beamsplitter")
         SwitchSetting("Flip vertically", s.mirrorVertical, { v -> update { it.copy(mirrorVertical = v) } },
@@ -152,7 +190,8 @@ fun MicrophoneSettings(state: UiState, viewModel: AppViewModel) {
     // The test only runs while this section is on screen.
     DisposableEffect(Unit) { onDispose { viewModel.stopMicTest() } }
 
-    SettingsSection("Microphone") {
+    val micName = if (s.micDeviceId == 0) "Automatic" else state.mics.firstOrNull { it.id == s.micDeviceId }?.label ?: "Not connected"
+    SettingsSection("Microphone", summary = "$micName · ${s.audioSource.label}") {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Record from", color = BeamColors.Label, fontSize = 14.sp, modifier = Modifier.weight(1f))
             IconButton(onClick = viewModel::refreshMics) {
@@ -206,7 +245,11 @@ private fun MicRow(label: String, selected: Boolean, onClick: () -> Unit) {
 fun GitHubAccessSettings(state: UiState, viewModel: AppViewModel) {
     val context = LocalContext.current
     var token by remember { mutableStateOf(state.settings.githubToken) }
-    SettingsSection("GitHub access") {
+    SettingsSection(
+        "GitHub access",
+        initiallyExpanded = !state.hasToken,
+        summary = if (state.hasToken) "Token saved" else "Needs a token"
+    ) {
         Hint(
             "BeamPrompter gets its speech model and updates from your private repository's Releases page. " +
                 "It needs a read-only token: on GitHub, create a fine-grained token with access to only the beamprompter " +
@@ -223,7 +266,7 @@ fun GitHubAccessSettings(state: UiState, viewModel: AppViewModel) {
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).textFieldZone()
             )
             Button(onClick = { viewModel.saveToken(token) }, enabled = token.isNotBlank()) { Text("Save") }
         }
@@ -238,7 +281,8 @@ fun GitHubAccessSettings(state: UiState, viewModel: AppViewModel) {
 
 @Composable
 fun SpeechModelSettings(state: UiState, viewModel: AppViewModel) {
-    SettingsSection("Speech model") {
+    val inUse = if (state.needsModelChoice) "None chosen yet" else "In use: ${state.activeModel.label}"
+    SettingsSection("Speech model", initiallyExpanded = state.needsModelChoice, summary = inUse) {
         Hint(
             "Pick a model for the language you'll speak. Models download once and are kept when the app updates; " +
                 "everything runs on this device, offline. If the RTF figure in the prompter turns red, pick a lighter model."
@@ -249,12 +293,19 @@ fun SpeechModelSettings(state: UiState, viewModel: AppViewModel) {
                 viewModel.updateSettings { it.copy(recognitionLanguage = code) }
             }
         }
+        if (!state.needsModelChoice) {
+            Text(inUse, color = BeamColors.Ready, fontSize = 14.sp, modifier = Modifier.padding(vertical = 4.dp))
+        }
         ModelTier.entries.forEach { tier ->
             val inTier = ModelCatalog.all.filter { it.tier == tier }
             if (inTier.isEmpty()) return@forEach
-            Text(tier.title, color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
-            Hint(tier.detail)
-            inTier.forEach { spec -> ModelCard(spec, state, viewModel) }
+            val downloaded = inTier.count { state.models[it.id] == ModelState.Installed }
+            SubSection(
+                title = tier.title,
+                detail = "${inTier.size} models" + (if (downloaded > 0) " · $downloaded downloaded" else "") + " · " + tier.detail
+            ) {
+                inTier.forEach { spec -> ModelCard(spec, state, viewModel) }
+            }
         }
         state.engine.error?.let { Text(it, color = BeamColors.Error, fontSize = 13.sp) }
     }
@@ -340,7 +391,7 @@ private fun ModelCard(spec: ModelSpec, state: UiState, viewModel: AppViewModel) 
 fun UpdateSettings(state: UiState, viewModel: AppViewModel) {
     val context = LocalContext.current
     val s = state.settings
-    SettingsSection("Updates") {
+    SettingsSection("Updates", summary = "Installed: build ${state.currentBuild}") {
         Text("Installed: build ${state.currentBuild}", color = Color.White, fontSize = 14.sp)
         val status = when (val u = state.update) {
             UpdateState.Idle -> if (state.hasToken) "Not checked yet." else "Add a GitHub token above to get updates."
@@ -394,6 +445,7 @@ fun UpdateSettings(state: UiState, viewModel: AppViewModel) {
 fun SettingsScreen(state: UiState, viewModel: AppViewModel) {
     val update = viewModel::updateSettings
     Scaffold(
+        modifier = Modifier.dismissKeyboardOnTapOutside(),
         topBar = {
             TopAppBar(
                 title = { Text("Settings", fontWeight = FontWeight.Bold) },
@@ -415,6 +467,7 @@ fun SettingsScreen(state: UiState, viewModel: AppViewModel) {
             val displaySettings: @Composable () -> Unit = {
                 TextSettings(state.settings, update)
                 LayoutSettings(state.settings, update)
+                EyeLineSettings(state.settings, update)
                 ColorSettings(state.settings, update)
                 PlaybackSettings(state.settings, update)
                 MirrorSettings(state.settings, update)

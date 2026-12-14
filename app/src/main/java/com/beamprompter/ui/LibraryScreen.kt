@@ -49,6 +49,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -122,6 +123,7 @@ fun LibraryScreen(
     val script = state.selectedScript
 
     Scaffold(
+        modifier = Modifier.dismissKeyboardOnTapOutside(),
         topBar = {
             TopAppBar(
                 title = {
@@ -560,7 +562,7 @@ private fun EditorPane(
             placeholder = { Text(script.displayTitle.takeIf { script.title.isBlank() && script.body.isNotBlank() } ?: "Title", fontSize = 22.sp) },
             textStyle = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp, fontWeight = FontWeight.SemiBold),
             colors = plainField,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth().textFieldZone()
         )
         Text(
             "${script.wordCount} words · about ${readingTime(script.wordCount, state.settings.manualWpm)} at ${state.settings.manualWpm} WPM" +
@@ -569,19 +571,23 @@ private fun EditorPane(
             fontSize = 12.sp,
             modifier = Modifier.padding(start = 16.dp, bottom = 8.dp)
         )
-        Surface(color = BeamColors.Panel, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxSize()) {
-            OutlinedTextField(
-                value = body,
-                onValueChange = {
-                    body = it
-                    viewModel.updateScriptBody(script.id, it.text)
-                },
-                modifier = Modifier.fillMaxSize(),
-                visualTransformation = cueHighlight,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp, lineHeight = 30.sp),
-                placeholder = { Text("Paste or type your script here…") }
-            )
-        }
+        OutlinedTextField(
+            value = body,
+            onValueChange = {
+                body = it
+                viewModel.updateScriptBody(script.id, it.text)
+            },
+            // The field draws its own rounded outline and fill, so nothing clips its corners.
+            shape = RoundedCornerShape(12.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = BeamColors.Panel,
+                unfocusedContainerColor = BeamColors.Panel
+            ),
+            modifier = Modifier.fillMaxSize().padding(bottom = 4.dp).textFieldZone(),
+            visualTransformation = cueHighlight,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp, lineHeight = 30.sp),
+            placeholder = { Text("Paste or type your script here…") }
+        )
     }
 }
 

@@ -1,5 +1,8 @@
 package com.beamprompter.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,8 +24,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -32,38 +38,140 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** A titled group of settings. */
+/** A titled group of settings that starts collapsed; tap the title to open it. */
 @Composable
-fun SettingsSection(title: String, content: @Composable () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            title.uppercase(),
-            color = BeamColors.Primary,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 1.sp,
-            modifier = Modifier.padding(top = 12.dp, bottom = 2.dp)
-        )
-        content()
+fun SettingsSection(
+    title: String,
+    initiallyExpanded: Boolean = false,
+    summary: String? = null,
+    content: @Composable () -> Unit
+) {
+    var expanded by rememberSaveable(title) { mutableStateOf(initiallyExpanded) }
+    Column {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { expanded = !expanded }
+                .padding(vertical = 12.dp, horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title.uppercase(),
+                    color = BeamColors.Primary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.sp
+                )
+                if (!expanded && summary != null) {
+                    Text(summary, color = BeamColors.Label, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Icon(
+                if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                tint = BeamColors.Label
+            )
+        }
+        AnimatedVisibility(visible = expanded, enter = expandVertically(), exit = shrinkVertically()) {
+            Column(Modifier.padding(start = 4.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                content()
+            }
+        }
+        HorizontalDivider(color = BeamColors.Divider)
+    }
+}
+
+/** A smaller collapsible group inside a section. */
+@Composable
+fun SubSection(title: String, detail: String?, initiallyExpanded: Boolean = false, content: @Composable () -> Unit) {
+    var expanded by rememberSaveable(title) { mutableStateOf(initiallyExpanded) }
+    Column {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { expanded = !expanded }
+                .padding(vertical = 8.dp, horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, color = Color.White, fontWeight = FontWeight.SemiBold)
+                detail?.let { Text(it, color = BeamColors.Label, fontSize = 12.sp) }
+            }
+            Icon(
+                if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                tint = BeamColors.Label
+            )
+        }
+        AnimatedVisibility(visible = expanded, enter = expandVertically(), exit = shrinkVertically()) {
+            Column { content() }
+        }
+    }
+}
+
+/** Chips where any combination can be on, plus an "Off" chip that clears them all. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun <T> MultiChoiceSetting(label: String, options: List<T>, selected: Set<T>, optionLabel: (T) -> String, onChange: (Set<T>) -> Unit) {
+    Column(Modifier.padding(vertical = 4.dp)) {
+        Text(label, color = BeamColors.Label, fontSize = 14.sp)
+        Spacer(Modifier.height(4.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { option ->
+                val on = option in selected
+                FilterChip(
+                    selected = on,
+                    onClick = { onChange(if (on) selected - option else selected + option) },
+                    label = { Text(optionLabel(option)) },
+                    leadingIcon = if (on) {
+                        { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    } else null
+                )
+            }
+            FilterChip(
+                selected = selected.isEmpty(),
+                onClick = { onChange(emptySet()) },
+                label = { Text("Off") },
+                leadingIcon = if (selected.isEmpty()) {
+                    { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                } else null
+            )
+        }
     }
 }
 
@@ -211,4 +319,42 @@ fun MessageSnackbar(message: String, onDismiss: () -> Unit, modifier: Modifier =
 @Composable
 fun Hint(text: String) {
     Text(text, color = BeamColors.Label, style = MaterialTheme.typography.bodySmall)
+}
+
+/* Closing the on-screen keyboard when you tap outside a text field */
+
+/** Where the text fields on screen are, in window coordinates. */
+class TextFieldZones {
+    internal val bounds = mutableMapOf<Any, Rect>()
+}
+
+private val sharedTextFieldZones = TextFieldZones()
+
+/** Marks a text field: taps inside it keep the keyboard open. */
+@Composable
+fun Modifier.textFieldZone(): Modifier {
+    val key = remember { Any() }
+    DisposableEffect(key) { onDispose { sharedTextFieldZones.bounds.remove(key) } }
+    return onGloballyPositioned { sharedTextFieldZones.bounds[key] = it.boundsInRoot() }
+}
+
+/** Put on a screen's root: touching anywhere but a text field closes the keyboard. */
+@Composable
+fun Modifier.dismissKeyboardOnTapOutside(): Modifier {
+    val focusManager = LocalFocusManager.current
+    val origin = remember { floatArrayOf(0f, 0f) }
+    return this
+        .onGloballyPositioned { coords ->
+            val p = coords.positionInRoot()
+            origin[0] = p.x
+            origin[1] = p.y
+        }
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                // Initial pass: see the touch before buttons and lists take it.
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val p = Offset(down.position.x + origin[0], down.position.y + origin[1])
+                if (sharedTextFieldZones.bounds.values.none { it.contains(p) }) focusManager.clearFocus()
+            }
+        }
 }

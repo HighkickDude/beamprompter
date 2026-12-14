@@ -57,6 +57,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
@@ -84,6 +90,8 @@ import androidx.compose.ui.unit.sp
 import com.beamprompter.data.EyeLineStyle
 import com.beamprompter.data.FontChoice
 import com.beamprompter.data.HighlightStyle
+import com.beamprompter.data.MarkerShape
+import com.beamprompter.data.MarkerSides
 import com.beamprompter.data.PrompterSettings
 import com.beamprompter.data.SyncMode
 import com.beamprompter.data.TextAlignChoice
@@ -135,12 +143,15 @@ private fun styledScript(
     if (active != null) {
         val end = active.rawEnd.coerceIn(readUntil, text.length)
         val highlight = Color(s.highlightColor)
-        val activeStyle = when (s.highlightStyle) {
-            HighlightStyle.COLOR -> SpanStyle(color = highlight)
-            HighlightStyle.BOX -> SpanStyle(color = textColor, background = highlight.copy(alpha = 0.35f))
-            HighlightStyle.UNDERLINE -> SpanStyle(color = highlight, textDecoration = TextDecoration.Underline)
-            HighlightStyle.NONE -> SpanStyle(color = textColor)
-        }
+        val styles = s.highlightStyles
+        val activeStyle = SpanStyle(
+            color = if (HighlightStyle.COLOR in styles) highlight else textColor,
+            background = if (HighlightStyle.BOX in styles) {
+                // A solid-colored word on a box of the same color would vanish; tint the box lighter.
+                highlight.copy(alpha = if (HighlightStyle.COLOR in styles) 0.22f else 0.35f)
+            } else Color.Unspecified,
+            textDecoration = if (HighlightStyle.UNDERLINE in styles) TextDecoration.Underline else null
+        )
         addStyle(activeStyle, readUntil, end)
     }
 }
@@ -264,9 +275,7 @@ fun PrompterScreen(
                 Spacer(Modifier.height(viewportHeight))
             }
 
-            if (s.eyeLineStyle != EyeLineStyle.OFF) {
-                EyeLineGuide(s.eyeLineRatio, showLine = s.eyeLineStyle == EyeLineStyle.LINE_AND_ARROWS, Modifier.fillMaxSize())
-            }
+            EyeLineGuide(s, lineHeightPx = with(density) { (s.fontSizeSp * s.lineSpacing).sp.toPx() }, Modifier.fillMaxSize())
 
             if (s.showProgress && state.tokens.isNotEmpty()) {
                 val progress = (state.activeWordIndex + 1f) / state.tokens.size
@@ -453,6 +462,7 @@ fun PrompterScreen(
                     val update = viewModel::updateSettings
                     TextSettings(s, update)
                     LayoutSettings(s, update)
+                    EyeLineSettings(s, update)
                     ColorSettings(s, update)
                     PlaybackSettings(s, update)
                     MicrophoneSettings(state, viewModel)
@@ -514,32 +524,68 @@ private fun SpeedBadge(realTimeFactor: Float) {
     HudBadge("RTF %.2f".format(realTimeFactor), color)
 }
 
+/** The eye-line: a line and/or markers at the height of the camera lens, plus an optional reading band. */
 @Composable
-private fun EyeLineGuide(eyeLineRatio: Float, showLine: Boolean, modifier: Modifier = Modifier) {
-    val markerSizePx = with(LocalDensity.current) { 18.dp.toPx() }
+private fun EyeLineGuide(s: PrompterSettings, lineHeightPx: Float, modifier: Modifier = Modifier) {
+    val density = LocalDensity.current
+    val markerPx = with(density) { s.markerSizeDp.dp.toPx() }
+    val thicknessPx = with(density) { s.eyeLineThicknessDp.dp.toPx() }
+    val color = Color(s.eyeLineColor)
+    val showLine = s.eyeLineStyle == EyeLineStyle.LINE_AND_ARROWS || s.eyeLineStyle == EyeLineStyle.LINE
+    val showMarkers = s.eyeLineStyle == EyeLineStyle.LINE_AND_ARROWS || s.eyeLineStyle == EyeLineStyle.ARROWS
+    if (!showLine && !showMarkers && !s.readingBand) return
+
     Canvas(modifier = modifier) {
-        val y = size.height * eyeLineRatio
-        if (showLine) {
-            drawLine(
-                color = Color.Red.copy(alpha = 0.22f),
-                start = Offset(0f, y),
-                end = Offset(size.width, y),
-                strokeWidth = 2f
+        val y = size.height * s.eyeLineRatio
+        if (s.readingBand) {
+            drawRect(
+                color = color.copy(alpha = 0.10f),
+                topLeft = Offset(0f, y - lineHeightPx / 2),
+                size = Size(size.width, lineHeightPx)
             )
         }
-        val left = Path().apply {
-            moveTo(0f, y - markerSizePx * 0.7f)
-            lineTo(markerSizePx, y)
-            lineTo(0f, y + markerSizePx * 0.7f)
-            close()
+        if (showLine) {
+            drawLine(
+                color = color.copy(alpha = s.eyeLineOpacity),
+                start = Offset(0f, y),
+                end = Offset(size.width, y),
+                strokeWidth = thicknessPx,
+                pathEffect = if (s.eyeLineDashed) PathEffect.dashPathEffect(floatArrayOf(thicknessPx * 6, thicknessPx * 4)) else null
+            )
         }
-        drawPath(left, color = BeamColors.EyeLine)
-        val right = Path().apply {
-            moveTo(size.width, y - markerSizePx * 0.7f)
-            lineTo(size.width - markerSizePx, y)
-            lineTo(size.width, y + markerSizePx * 0.7f)
-            close()
+        if (showMarkers) {
+            if (s.markerSides != MarkerSides.RIGHT) drawMarker(s.markerShape, edgeX = 0f, inward = 1f, y, markerPx, color)
+            if (s.markerSides != MarkerSides.LEFT) drawMarker(s.markerShape, edgeX = size.width, inward = -1f, y, markerPx, color)
         }
-        drawPath(right, color = BeamColors.EyeLine)
+    }
+}
+
+/** Draws one marker at a screen edge; [inward] is +1 on the left edge and -1 on the right. */
+private fun DrawScope.drawMarker(shape: MarkerShape, edgeX: Float, inward: Float, y: Float, sizePx: Float, color: Color) {
+    when (shape) {
+        MarkerShape.TRIANGLE -> drawPath(
+            Path().apply {
+                moveTo(edgeX, y - sizePx * 0.7f)
+                lineTo(edgeX + inward * sizePx, y)
+                lineTo(edgeX, y + sizePx * 0.7f)
+                close()
+            },
+            color = color
+        )
+        MarkerShape.CHEVRON -> drawPath(
+            Path().apply {
+                moveTo(edgeX + inward * sizePx * 0.15f, y - sizePx * 0.6f)
+                lineTo(edgeX + inward * sizePx, y)
+                lineTo(edgeX + inward * sizePx * 0.15f, y + sizePx * 0.6f)
+            },
+            color = color,
+            style = Stroke(width = sizePx * 0.22f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        MarkerShape.DOT -> drawCircle(color = color, radius = sizePx * 0.4f, center = Offset(edgeX + inward * sizePx * 0.6f, y))
+        MarkerShape.BAR -> drawRect(
+            color = color,
+            topLeft = Offset(if (inward > 0) edgeX else edgeX - sizePx * 1.4f, y - sizePx * 0.15f),
+            size = Size(sizePx * 1.4f, sizePx * 0.3f)
+        )
     }
 }

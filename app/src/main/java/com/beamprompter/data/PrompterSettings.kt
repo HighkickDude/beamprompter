@@ -5,6 +5,7 @@ import android.media.MediaRecorder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
 import org.json.JSONObject
 
 enum class SyncMode { VOICE_SYNC, MANUAL_WPM }
@@ -17,10 +18,19 @@ enum class WeightChoice(val label: String, val weight: Int) {
     LIGHT("Light", 300), REGULAR("Regular", 400), MEDIUM("Medium", 500), BOLD("Bold", 700)
 }
 
-/** How the word being spoken is marked. None of these change the word's width, so lines never re-wrap. */
-enum class HighlightStyle(val label: String) { COLOR("Color"), BOX("Box"), UNDERLINE("Underline"), NONE("Off") }
+/**
+ * Ways the word being spoken is marked; any combination works, none means off. None of these change
+ * the word's width, so lines never re-wrap.
+ */
+enum class HighlightStyle(val label: String) { COLOR("Color"), BOX("Box"), UNDERLINE("Underline") }
 
-enum class EyeLineStyle(val label: String) { LINE_AND_ARROWS("Line + arrows"), ARROWS("Arrows"), OFF("Off") }
+enum class EyeLineStyle(val label: String) {
+    LINE_AND_ARROWS("Line + markers"), ARROWS("Markers"), LINE("Line"), OFF("Off")
+}
+
+enum class MarkerShape(val label: String) { TRIANGLE("Arrow"), CHEVRON("Chevron"), DOT("Dot"), BAR("Bar") }
+
+enum class MarkerSides(val label: String) { BOTH("Both sides"), LEFT("Left"), RIGHT("Right") }
 
 enum class AudioSourceChoice(val label: String, val source: Int) {
     SPEECH("Speech", MediaRecorder.AudioSource.VOICE_RECOGNITION),
@@ -47,13 +57,22 @@ data class PrompterSettings(
     val sideMarginDp: Float = 48f,
     val eyeLineRatio: Float = 0.30f,
     val eyeLineStyle: EyeLineStyle = EyeLineStyle.LINE_AND_ARROWS,
+    val eyeLineColor: Long = 0xFFEF4444,
+    val markerShape: MarkerShape = MarkerShape.TRIANGLE,
+    val markerSides: MarkerSides = MarkerSides.BOTH,
+    val markerSizeDp: Float = 18f,
+    val eyeLineThicknessDp: Float = 1f,
+    val eyeLineOpacity: Float = 0.25f,
+    val eyeLineDashed: Boolean = false,
+    /** A faint band across the screen at the eye-line, the height of one line of text. */
+    val readingBand: Boolean = false,
     val showProgress: Boolean = true,
 
     // Colors
     val textColor: Long = 0xFFFFFFFF,
     val backgroundColor: Long = 0xFF000000,
     val highlightColor: Long = 0xFF38BDF8,
-    val highlightStyle: HighlightStyle = HighlightStyle.COLOR,
+    val highlightStyles: Set<HighlightStyle> = setOf(HighlightStyle.COLOR),
     val readTextOpacity: Float = 0.35f,
     /** Color of [bracketed cues], which are shown but never waited for. */
     val cueColor: Long = 0xFFFBBF24,
@@ -92,11 +111,19 @@ object SettingsJson {
         put("sideMarginDp", s.sideMarginDp.toDouble())
         put("eyeLineRatio", s.eyeLineRatio.toDouble())
         put("eyeLineStyle", s.eyeLineStyle.name)
+        put("eyeLineColor", s.eyeLineColor)
+        put("markerShape", s.markerShape.name)
+        put("markerSides", s.markerSides.name)
+        put("markerSizeDp", s.markerSizeDp.toDouble())
+        put("eyeLineThicknessDp", s.eyeLineThicknessDp.toDouble())
+        put("eyeLineOpacity", s.eyeLineOpacity.toDouble())
+        put("eyeLineDashed", s.eyeLineDashed)
+        put("readingBand", s.readingBand)
         put("showProgress", s.showProgress)
         put("textColor", s.textColor)
         put("backgroundColor", s.backgroundColor)
         put("highlightColor", s.highlightColor)
-        put("highlightStyle", s.highlightStyle.name)
+        put("highlightStyles", JSONArray(s.highlightStyles.map { it.name }))
         put("readTextOpacity", s.readTextOpacity.toDouble())
         put("cueColor", s.cueColor)
         put("syncMode", s.syncMode.name)
@@ -130,11 +157,19 @@ object SettingsJson {
             sideMarginDp = f("sideMarginDp", d.sideMarginDp),
             eyeLineRatio = f("eyeLineRatio", d.eyeLineRatio),
             eyeLineStyle = enumOr(o.optString("eyeLineStyle"), d.eyeLineStyle),
+            eyeLineColor = o.optLong("eyeLineColor", d.eyeLineColor),
+            markerShape = enumOr(o.optString("markerShape"), d.markerShape),
+            markerSides = enumOr(o.optString("markerSides"), d.markerSides),
+            markerSizeDp = f("markerSizeDp", d.markerSizeDp),
+            eyeLineThicknessDp = f("eyeLineThicknessDp", d.eyeLineThicknessDp),
+            eyeLineOpacity = f("eyeLineOpacity", d.eyeLineOpacity),
+            eyeLineDashed = o.optBoolean("eyeLineDashed", d.eyeLineDashed),
+            readingBand = o.optBoolean("readingBand", d.readingBand),
             showProgress = o.optBoolean("showProgress", d.showProgress),
             textColor = o.optLong("textColor", d.textColor),
             backgroundColor = o.optLong("backgroundColor", d.backgroundColor),
             highlightColor = o.optLong("highlightColor", d.highlightColor),
-            highlightStyle = enumOr(o.optString("highlightStyle"), d.highlightStyle),
+            highlightStyles = highlightStyles(o, d.highlightStyles),
             readTextOpacity = f("readTextOpacity", d.readTextOpacity),
             cueColor = o.optLong("cueColor", d.cueColor),
             syncMode = enumOr(o.optString("syncMode"), d.syncMode),
@@ -150,6 +185,16 @@ object SettingsJson {
             autoCheckUpdates = o.optBoolean("autoCheckUpdates", d.autoCheckUpdates),
             autoInstallUpdates = o.optBoolean("autoInstallUpdates", d.autoInstallUpdates)
         )
+    }
+
+    private fun highlightStyles(o: JSONObject, default: Set<HighlightStyle>): Set<HighlightStyle> {
+        o.optJSONArray("highlightStyles")?.let { arr ->
+            return (0 until arr.length()).mapNotNull { i -> HighlightStyle.entries.firstOrNull { it.name == arr.optString(i) } }.toSet()
+        }
+        // Builds 3-4 stored a single style, where NONE meant off.
+        val single = o.optString("highlightStyle", "")
+        if (single == "NONE") return emptySet()
+        return HighlightStyle.entries.firstOrNull { it.name == single }?.let { setOf(it) } ?: default
     }
 
     private inline fun <reified E : Enum<E>> enumOr(name: String?, default: E): E =

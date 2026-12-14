@@ -62,11 +62,20 @@ class PersistenceTest {
         val settings = PrompterSettings(
             mirrorHorizontal = false, fontSizeSp = 88f, lineSpacing = 1.8f, letterSpacingEm = 0.05f,
             font = FontChoice.SERIF, weight = WeightChoice.BOLD, textAlign = TextAlignChoice.CENTER, allCaps = true,
-            sideMarginDp = 320f, highlightStyle = HighlightStyle.UNDERLINE, textColor = 0xFFFDE047,
+            sideMarginDp = 320f, highlightStyles = setOf(HighlightStyle.UNDERLINE, HighlightStyle.BOX),
+            eyeLineColor = 0xFF4ADE80, markerShape = MarkerShape.CHEVRON, markerSides = MarkerSides.LEFT, markerSizeDp = 30f,
+            eyeLineThicknessDp = 3f, eyeLineOpacity = 0.6f, eyeLineDashed = true, readingBand = true, textColor = 0xFFFDE047,
             countdownEnabled = false, countdownSeconds = 7, micDeviceId = 42, audioSource = AudioSourceChoice.UNPROCESSED,
             githubToken = "github_pat_x", autoInstallUpdates = false
         )
         assertEquals(settings, SettingsJson.decode(SettingsJson.encode(settings)))
+    }
+
+    @Test
+    fun `older single highlight style is carried over`() {
+        assertEquals(setOf(HighlightStyle.BOX), SettingsJson.decode("{\"highlightStyle\":\"BOX\"}").highlightStyles)
+        assertEquals(emptySet<HighlightStyle>(), SettingsJson.decode("{\"highlightStyle\":\"NONE\"}").highlightStyles)
+        assertEquals(emptySet<HighlightStyle>(), SettingsJson.decode("{\"highlightStyles\":[]}").highlightStyles)
     }
 
     @Test
