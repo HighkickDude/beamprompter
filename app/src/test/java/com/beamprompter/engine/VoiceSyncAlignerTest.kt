@@ -37,16 +37,35 @@ class VoiceSyncAlignerTest {
     private fun indexOf(word: String, from: Int = 0) =
         tokens.indexOfFirst { it.index >= from && it.normalized == word }
 
+    /** Speaks without the closing pause, so the cursor stays on the last word heard. */
+    private fun speakWithoutPause(utterance: String): Int {
+        val said = mutableListOf<String>()
+        var index = 0
+        utterance.split(" ").forEach { word ->
+            said += word
+            index = aligner.onTranscriptUpdate(said.joinToString(" "), isEndpoint = false)
+        }
+        return index
+    }
+
     @Test
     fun followsTheScriptWordByWord() {
-        assertEquals(indexOf("studio"), speak("WELCOME BACK TO THE STUDIO"))
-        assertEquals(indexOf("offline"), speak("TODAY WE ARE TESTING OUR NEW OFFLINE"))
+        assertEquals(indexOf("studio"), speakWithoutPause("WELCOME BACK TO THE STUDIO"))
+        assertEquals(indexOf("offline"), speakWithoutPause("TODAY WE ARE TESTING OUR NEW OFFLINE"))
+    }
+
+    @Test
+    fun aPauseAfterTheLastWordReadMovesToTheNextOne() {
+        // Pausing at the end of a sentence brings up the next one.
+        assertEquals(indexOf("today"), speak("WELCOME BACK TO THE STUDIO"))
+        // ...and carrying on from there still follows normally.
+        assertEquals(indexOf("voice"), speak("TODAY WE ARE TESTING OUR NEW OFFLINE"))
     }
 
     @Test
     fun toleratesMisheardWords() {
         speak("WELCOME BACK TO THE STUDIO")
-        assertEquals(indexOf("offline"), speak("TODAY WE ARE TESTINGS OUR NEW OFFLINE"))
+        assertEquals(indexOf("voice"), speak("TODAY WE ARE TESTINGS OUR NEW OFFLINE"))
     }
 
     @Test
@@ -63,7 +82,7 @@ class VoiceSyncAlignerTest {
         speak("TODAY WE ARE TESTING OUR NEW OFFLINE")
         // Skips "voice synced teleprompter running right on the"
         val index = speak("GALAXY TAB S EIGHT PLUS BECAUSE THE SPEECH")
-        assertEquals(indexOf("speech"), index)
+        assertEquals(indexOf("recognition"), index)
     }
 
     @Test
@@ -76,7 +95,7 @@ class VoiceSyncAlignerTest {
     fun jumpToWordMovesTheCursorAndListeningResumesFromThere() {
         val target = indexOf("pause")
         aligner.jumpToWord(target)
-        assertEquals(indexOf("breath"), speak("PAUSE TO CATCH YOUR BREATH"))
+        assertEquals(indexOf("or"), speak("PAUSE TO CATCH YOUR BREATH"))
     }
 
     /* Cues and other languages */
@@ -125,6 +144,7 @@ class VoiceSyncAlignerTest {
         val zhTokens = zh.loadScript("大家好，欢迎来到我的频道。今天我们来聊一聊提词器。")
         zh.onTranscriptUpdate("大家好欢迎来到", false)
         zh.onTranscriptUpdate("大家好欢迎来到我的频道", true)
-        assertEquals("道", zhTokens[zh.cursor].normalized)
+        // After the pause it has moved on to the first character of the next sentence.
+        assertEquals("今", zhTokens[zh.cursor].normalized)
     }
 }

@@ -139,10 +139,25 @@ fun ColorSettings(s: PrompterSettings, update: ((PrompterSettings) -> PrompterSe
         if (s.highlightStyles.isNotEmpty()) {
             ColorSetting("Highlight color", ColorPresets.highlight, s.highlightColor) { v -> update { it.copy(highlightColor = v) } }
         }
-        ColorSetting("[Cues]", ColorPresets.cue, s.cueColor) { v -> update { it.copy(cueColor = v) } }
-        Hint("Write directions in square brackets, like [SMILE] or [PAUSE]. They show in this color and are never waited for.")
         SliderSetting("Already-read text", "${(s.readTextOpacity * 100).roundToInt()}%", s.readTextOpacity, 0.1f..1f,
             { v -> update { it.copy(readTextOpacity = (v * 20).roundToInt() / 20f) } })
+    }
+}
+
+@Composable
+fun CueSettings(s: PrompterSettings, update: ((PrompterSettings) -> PrompterSettings) -> Unit) {
+    SettingsSection(
+        "Cues",
+        summary = "${(s.cueScale * 100).roundToInt()}% size" + (if (s.cueItalic) " · italic" else "")
+    ) {
+        Hint("Directions in square brackets, like [SMILE] or [PAUSE], are shown but never waited for.")
+        SliderSetting("Size", "${(s.cueScale * 100).roundToInt()}% of the text", s.cueScale, 0.3f..1f,
+            { v -> update { it.copy(cueScale = (v * 20).roundToInt() / 20f) } })
+        Hint("A line that holds only a cue shrinks with it, so cues take less room between paragraphs.")
+        SwitchSetting("Italic", s.cueItalic, { v -> update { it.copy(cueItalic = v) } })
+        ColorSetting("Color", ColorPresets.cue, s.cueColor) { v -> update { it.copy(cueColor = v) } }
+        SliderSetting("Strength", "${(s.cueOpacity * 100).roundToInt()}%", s.cueOpacity, 0.2f..1f,
+            { v -> update { it.copy(cueOpacity = (v * 20).roundToInt() / 20f) } })
     }
 }
 
@@ -478,6 +493,7 @@ fun SettingsScreen(state: UiState, viewModel: AppViewModel) {
                 LayoutSettings(state.settings, update)
                 EyeLineSettings(state.settings, update)
                 ColorSettings(state.settings, update)
+                CueSettings(state.settings, update)
                 PlaybackSettings(state.settings, update)
                 MirrorSettings(state.settings, update)
                 Spacer(Modifier.padding(bottom = 32.dp))

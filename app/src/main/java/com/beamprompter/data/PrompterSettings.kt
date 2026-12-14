@@ -97,6 +97,10 @@ data class PrompterSettings(
     val readTextOpacity: Float = 0.35f,
     /** Color of [bracketed cues], which are shown but never waited for. */
     val cueColor: Long = 0xFFFBBF24,
+    /** Cue text size as a share of the script's font size. */
+    val cueScale: Float = 0.6f,
+    val cueItalic: Boolean = true,
+    val cueOpacity: Float = 0.85f,
 
     // Playback
     val syncMode: SyncMode = SyncMode.VOICE_SYNC,
@@ -147,6 +151,9 @@ object SettingsJson {
         put("highlightStyles", JSONArray(s.highlightStyles.map { it.name }))
         put("readTextOpacity", s.readTextOpacity.toDouble())
         put("cueColor", s.cueColor)
+        put("cueScale", s.cueScale.toDouble())
+        put("cueItalic", s.cueItalic)
+        put("cueOpacity", s.cueOpacity.toDouble())
         put("syncMode", s.syncMode.name)
         put("manualWpm", s.manualWpm)
         put("countdownEnabled", s.countdownEnabled)
@@ -193,6 +200,9 @@ object SettingsJson {
             highlightStyles = highlightStyles(o, d.highlightStyles),
             readTextOpacity = f("readTextOpacity", d.readTextOpacity),
             cueColor = o.optLong("cueColor", d.cueColor),
+            cueScale = f("cueScale", d.cueScale),
+            cueItalic = o.optBoolean("cueItalic", d.cueItalic),
+            cueOpacity = f("cueOpacity", d.cueOpacity),
             syncMode = enumOr(o.optString("syncMode"), d.syncMode),
             manualWpm = o.optInt("manualWpm", d.manualWpm),
             countdownEnabled = o.optBoolean("countdownEnabled", d.countdownEnabled),

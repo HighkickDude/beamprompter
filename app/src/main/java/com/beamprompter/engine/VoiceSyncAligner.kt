@@ -230,6 +230,16 @@ class VoiceSyncAligner {
         }
 
         if (bestScore >= threshold) currentCursor = bestIndex
+
+        // A pause right after saying the word the cursor is on means that word is done: step on to
+        // the next one, so the end of a sentence or section scrolls away instead of staying put
+        // until the next word is heard. (A pause after an ad-lib doesn't end on the cursor's word,
+        // so it doesn't move anything.)
+        if (isEndpoint && partialWords.isNotEmpty() && currentCursor < scriptTokens.lastIndex &&
+            wordSimilarity(partialWords.last(), scriptTokens[currentCursor].normalized) >= 0.70f
+        ) {
+            currentCursor += 1
+        }
         return currentCursor
     }
 

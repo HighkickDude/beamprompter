@@ -73,7 +73,9 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -124,6 +126,7 @@ private fun upperSameLength(text: String) = String(CharArray(text.length) { text
 private fun styledScript(
     text: String,
     cues: List<IntRange>,
+    cueBlocks: List<IntRange>,
     tokens: List<ScriptToken>,
     activeIndex: Int,
     s: PrompterSettings
@@ -135,9 +138,21 @@ private fun styledScript(
     if (readUntil > 0) addStyle(SpanStyle(color = textColor.copy(alpha = s.readTextOpacity)), 0, readUntil)
 
     val cueColor = Color(s.cueColor)
+    val cueSize = (s.fontSizeSp * s.cueScale).sp
     cues.forEach { cue ->
         val read = cue.last < readUntil
-        addStyle(SpanStyle(color = if (read) cueColor.copy(alpha = s.readTextOpacity) else cueColor), cue.first, cue.last + 1)
+        addStyle(
+            SpanStyle(
+                color = cueColor.copy(alpha = s.cueOpacity * if (read) s.readTextOpacity else 1f),
+                fontSize = cueSize,
+                fontStyle = if (s.cueItalic) FontStyle.Italic else FontStyle.Normal
+            ),
+            cue.first, cue.last + 1
+        )
+    }
+    // Lines holding nothing but cues get a line height to match their smaller size.
+    cueBlocks.forEach { block ->
+        addStyle(ParagraphStyle(lineHeight = (s.fontSizeSp * s.cueScale * s.lineSpacing).sp), block.first, block.last + 1)
     }
 
     if (active != null) {
@@ -184,8 +199,13 @@ fun PrompterScreen(
         if (s.allCaps) upperSameLength(state.promptText) else state.promptText
     }
     val cues = remember(displayText) { ScriptMarkup.cueRanges(displayText) }
-    val styled = remember(displayText, cues, state.tokens, state.activeWordIndex, s) {
-        styledScript(displayText, cues, state.tokens, state.activeWordIndex, s)
+    val shrinkCueLines = s.cueScale < 1f
+    val cueBlocks = remember(displayText, cues, shrinkCueLines) {
+        if (shrinkCueLines) cueOnlyBlocks(displayText, cues) else emptyList()
+    }
+    val layoutText = remember(displayText, cueBlocks) { withCueParagraphBreaks(displayText, cueBlocks) }
+    val styled = remember(layoutText, cues, cueBlocks, state.tokens, state.activeWordIndex, s) {
+        styledScript(layoutText, cues, cueBlocks, state.tokens, state.activeWordIndex, s)
     }
     val textStyle = remember(s) {
         TextStyle(
@@ -464,6 +484,7 @@ fun PrompterScreen(
                     LayoutSettings(s, update)
                     EyeLineSettings(s, update)
                     ColorSettings(s, update)
+                    CueSettings(s, update)
                     PlaybackSettings(s, update)
                     MicrophoneSettings(state, viewModel)
                     MirrorSettings(s, update)
