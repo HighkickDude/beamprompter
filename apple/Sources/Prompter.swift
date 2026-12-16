@@ -32,7 +32,7 @@ struct Prompter: View {
                         Spacer()
                         Image(systemName: "arrowtriangle.left.fill")
                     }
-                    .font(.caption).foregroundStyle(.rose).padding(.horizontal, 4)
+                    .font(.caption).foregroundStyle(Color.rose).padding(.horizontal, 4)
                     .position(x: geo.size.width / 2, y: geo.size.height * eyeLine)
                 }.allowsHitTesting(false)
                 if take.phase == .counting {

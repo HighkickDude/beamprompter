@@ -37,7 +37,7 @@ struct ReadingSurface: UIViewRepresentable {
     final class Reader: UITextView, UITextViewDelegate {
         var options: ReadingSurface?
         private var previousSize = CGSize.zero
-        private var dragging = false
+        private var manualScroll = false
         private let active = UIColor(red: 0.22, green: 0.74, blue: 0.97, alpha: 1)
         private let cue = UIColor(red: 0.98, green: 0.75, blue: 0.14, alpha: 1)
 
@@ -83,7 +83,7 @@ struct ReadingSurface: UIViewRepresentable {
         }
 
         func follow(animated: Bool) {
-            guard !dragging, let options, options.passage.words.indices.contains(options.cursor) else { return }
+            guard !manualScroll, let options, options.passage.words.indices.contains(options.cursor) else { return }
             let word = options.passage.words[options.cursor]
             let glyph = layoutManager.glyphIndexForCharacter(at: word.range.location)
             let line = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
@@ -104,7 +104,7 @@ struct ReadingSurface: UIViewRepresentable {
         }
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
-            dragging = true
+            manualScroll = true
             options?.onDrag(true)
         }
 
@@ -123,7 +123,7 @@ struct ReadingSurface: UIViewRepresentable {
             let range = layoutManager.characterRange(forGlyphRange: line, actualGlyphRange: nil)
             let words = options.passage.words
             let next = words.firstIndex { $0.range.location >= range.location } ?? max(0, words.count - 1)
-            dragging = false
+            manualScroll = false
             options.onDrag(false)
             options.onJump(next)
             if next == options.cursor { follow(animated: true) }

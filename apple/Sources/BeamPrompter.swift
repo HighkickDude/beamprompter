@@ -139,8 +139,6 @@ private struct Editor: View {
         }
         .padding()
         .frame(maxWidth: 850)
-        .contentShape(Rectangle())
-        .onTapGesture { editing = false }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if editing {
