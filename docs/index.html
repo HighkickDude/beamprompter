@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101012">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>BeamPrompter</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="camera.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="upload" viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 15V4m-5 5 5-5 5 5"/></symbol>
+    <symbol id="bin" viewBox="0 0 24 24"><path d="M4 6h16M9 6V3h6v3m-9 0 1 15h10l1-15M10 10v7m4-7v7"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l13-8z" fill="currentColor"/></symbol>
+    <symbol id="cam" viewBox="0 0 24 24"><rect x="2" y="6" width="13" height="12" rx="2"/><path d="M15 10l7-4v12l-7-4"/></symbol>
+    <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 7h8m4 0h6M3 17h3m4 0h11"/><circle cx="13" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
+    <symbol id="back" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
+    <symbol id="restart" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 3 8M3 4v7h7"/></symbol>
+  </svg>
+
+  <main id="editor">
+    <header>
+      <h1><img src="icon.svg" alt="" width="34" height="34">BeamPrompter</h1>
+      <span id="saved" role="status"></span>
+    </header>
+    <div class="workspace">
+      <section class="page" aria-label="Script editor">
+        <nav>
+          <select id="library" aria-label="Choose script"></select>
+          <button id="new" aria-label="New script"><svg><use href="#plus"/></svg>New</button>
+          <button id="import" aria-label="Import text file"><svg><use href="#upload"/></svg>Import</button>
+          <input type="file" id="file" accept=".txt,text/plain" hidden>
+          <button id="delete" aria-label="Delete script" title="Delete script"><svg><use href="#bin"/></svg></button>
+        </nav>
+        <input id="title" placeholder="Untitled" aria-label="Script title" maxlength="120">
+        <textarea id="script" dir="auto" aria-label="Script" placeholder="Paste or write your script here…"></textarea>
+        <footer>
+          <span><em>[Cues]</em> are skipped</span>
+          <span id="duration"></span>
+        </footer>
+      </section>
+      <aside>
+        <div id="preview" aria-hidden="true">
+          <div class="guide"></div>
+          <div id="sample"></div>
+        </div>
+        <div id="prefsDock">
+          <button id="adjust" aria-expanded="false" aria-controls="prefs"><svg><use href="#sliders"/></svg> <span></span></button>
+          <div id="prefs">
+            <label>Reading speed <output for="speed"></output>
+              <input id="speed" type="range" min="40" max="300" step="5">
+            </label>
+            <label>Text size <output for="size"></output>
+              <input id="size" type="range" min="20" max="90" step="2">
+            </label>
+            <label>Mirror text <input id="mirror" type="checkbox"></label>
+            <label>Countdown <select id="delay"><option value="0">Off</option><option value="3">3 sec</option><option value="5">5 sec</option></select></label>
+          </div>
+        </div>
+        <div class="actions">
+          <button id="prompt"><svg><use href="#play"/></svg>Rehearse</button>
+          <button id="camera" class="primary"><svg><use href="#cam"/></svg>Open camera</button>
+        </div>
+        <small id="privacy">Recording stays on this device. Only the camera and microphone go into the video.</small>
+      </aside>
+    </div>
+  </main>
+
+  <section id="reader" hidden aria-label="Teleprompter">
+    <video id="live" autoplay muted playsinline></video>
+    <div class="guide"></div>
+    <div id="scroll"><div id="words" dir="auto"></div></div>
+    <div class="top">
+      <button id="edit" aria-label="Return to editor"><svg><use href="#back"/></svg> Edit</button>
+      <span id="status"></span>
+      <button id="settings" aria-label="Prompter settings" aria-expanded="false" aria-controls="sheet"><svg><use href="#sliders"/></svg></button>
+    </div>
+    <div id="sheet" hidden></div>
+    <div id="count" hidden></div>
+    <div class="transport">
+      <button id="reset" aria-label="Restart script"><svg><use href="#restart"/></svg></button>
+      <button id="toggle">Play</button>
+      <button id="record" hidden>Record</button>
+    </div>
+    <p id="message" role="status"></p>
+  </section>
+
+  <section id="review" hidden>
+    <h2>Review take</h2>
+    <video id="take" playsinline controls></video>
+    <small id="reviewInfo" role="status"></small>
+    <div class="actions">
+      <a id="download" download>Download</a>
+      <button id="share" class="primary">Share / Save</button>
+    </div>
+    <button id="done">Back to scripts</button>
+  </section>
+</body>
+</html>
