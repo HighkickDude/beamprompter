@@ -19,10 +19,14 @@ def tap(label):
             # The first immersive activity on a new Android device gets a system tutorial.
             tutorial = any(n.get("text") == "Viewing full screen" for n in root.iter("node"))
             target = "GOT IT" if tutorial else label
+            if target == "Record" and "Opening camera" in dump:
+                # The text inside the disabled button can already be visible.
+                time.sleep(1)
+                continue
             for node in root.iter("node"):
                 if target in (node.get("text"), node.get("content-desc")) and node.get("enabled") == "true":
                     left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
-                    print("Tap", target, flush=True)
+                    print("Tap", target, node.get("bounds"), flush=True)
                     adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
                     if tutorial:
                         break
@@ -36,10 +40,21 @@ def record():
     adb("shell", "am", "start", "-W", "-n", "com.beamprompter/.MainActivity")
     tap("Prompt")
     tap("Record yourself")
-    time.sleep(4)  # allow the virtual front camera to warm up
+    time.sleep(6)  # allow the virtual front camera to warm up
     tap("Record")
-    time.sleep(10)  # countdown plus time to collect multiple seconds of video
-    tap("Stop")
+    # A running prompter keeps animating, so UI Automator can fail to reach idle.
+    # Use the same Space shortcut that a physical remote sends.
+    for attempt in range(2):
+        time.sleep(9)
+        cache = adb("shell", "run-as com.beamprompter ls -l cache")
+        print(cache, flush=True)
+        if ".pcm" in cache:
+            break
+        if not attempt:
+            print(adb("exec-out", "uiautomator", "dump", "/dev/tty"), flush=True)
+            adb("shell", "input", "keyevent", "KEYCODE_SPACE")
+    assert ".pcm" in cache, "Microphone capture did not start"
+    adb("shell", "input", "keyevent", "KEYCODE_SPACE")
     for _ in range(30):
         paths = adb("shell", "ls /sdcard/Movies/BeamPrompter/*.mp4 2>/dev/null || true")
         if paths:
@@ -62,5 +77,7 @@ if __name__ == "__main__":
     try:
         record()
     except Exception:
-        print(adb("logcat", "-d", "-t", "120", "CameraX:D", "Recorder:D", "AndroidRuntime:E", "*:S"))
+        print(adb("exec-out", "uiautomator", "dump", "/dev/tty"))
+        print(adb("logcat", "-d", "CameraX:D", "Recorder:D", "Camera2CameraImpl:D",
+                  "AndroidRuntime:E", "AudioRecord:D", "*:S")[-14000:])
         raise
