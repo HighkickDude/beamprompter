@@ -17,5 +17,20 @@ app/src/main/assets/model/
 .DS_Store
 Thumbs.db
 
-# Signing key for updates: never commit. Back it up; builds signed with another key can't update the app.
+# Local design tools
+.impeccable/
+
+# Signing material and packaged builds
 keystore/
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+*.apk
+*.aab
+*.ipa
+
+# Local recording tests
+/take.mp4
+/BeamPrompter-*.mp4
+/BeamPrompter-*.webm
