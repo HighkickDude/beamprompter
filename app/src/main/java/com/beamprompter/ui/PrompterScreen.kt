@@ -1,5 +1,8 @@
 package com.beamprompter.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.video.Recorder
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -43,6 +46,9 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.VideocamOff
+import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -79,6 +85,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontStyle
@@ -184,7 +191,18 @@ fun PrompterScreen(
     hasMicPermission: Boolean,
     onRequestMicPermission: () -> Unit
 ) {
-    val s = state.settings
+    val context = LocalContext.current
+    var camera by remember { mutableStateOf(false) }
+    var recorder by remember { mutableStateOf<Recorder?>(null) }
+    val permissionRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        camera = missingCameraPermissions(context).isEmpty()
+        if (!camera) viewModel.showMessage("To film, allow camera, microphone and any requested storage access in app settings.")
+    }
+    // Let people read directly from the display without changing their saved rig settings.
+    val s = if (camera) state.settings.copy(
+        mirrorHorizontal = false, mirrorVertical = false,
+        syncMode = state.recordingMode ?: if (state.engine.ready) state.settings.syncMode else SyncMode.MANUAL_WPM
+    ) else state.settings
     var showHud by remember { mutableStateOf(true) }
     var showSettings by remember { mutableStateOf(false) }
     val scrollState = rememberScrollState()
@@ -195,8 +213,13 @@ fun PrompterScreen(
     val active = state.isRunning || counting
 
     val startOrStop: () -> Unit = {
-        if (!hasMicPermission && s.syncMode == SyncMode.VOICE_SYNC && !active) onRequestMicPermission()
-        else viewModel.toggleStartStop()
+        when {
+            active -> viewModel.stopPrompting()
+            camera && recorder == null -> viewModel.showMessage("Wait for the camera preview before recording.")
+            camera -> viewModel.toggleStartStop(recorder)
+            !hasMicPermission && s.syncMode == SyncMode.VOICE_SYNC -> onRequestMicPermission()
+            else -> viewModel.toggleStartStop()
+        }
     }
 
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
@@ -287,6 +310,15 @@ fun PrompterScreen(
                 ((layout.getLineTop(line) + layout.getLineBottom(line)) / 2).toInt()
             }
             scrollState.animateScrollTo(target, tween(durationMillis = s.scrollDurationMs, easing = FastOutSlowInEasing))
+        }
+
+        if (camera) {
+            SelfieCamera(onReady = { recorder = it }, onFailure = {
+                viewModel.stopPrompting()
+                camera = false
+                viewModel.showMessage("Front camera unavailable. Close other camera apps or continue without recording.")
+            })
+            Box(Modifier.fillMaxSize().background(Color(s.backgroundColor).copy(alpha = 0.45f)))
         }
 
         // 1. Mirrored viewport: script, eye-line and progress, flipped for the beamsplitter glass.
@@ -403,6 +435,8 @@ fun PrompterScreen(
                     Spacer(Modifier.width(10.dp))
                     Text(
                         text = when {
+                            camera && recorder == null -> "Opening camera…"
+                            camera && !active -> if (s.syncMode == SyncMode.MANUAL_WPM) "Camera • ${s.manualWpm} WPM" else "Camera • Voice sync"
                             s.syncMode == SyncMode.MANUAL_WPM -> "Fixed speed ${s.manualWpm} WPM"
                             state.lastHeardText.isNotEmpty() -> "Heard: ${state.lastHeardText.takeLast(36)}"
                             else -> "Voice sync ready • tap a word to start there"
@@ -423,12 +457,41 @@ fun PrompterScreen(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (!compact) MirrorButtons(s, viewModel)
+                    if (!compact && !camera) MirrorButtons(s, viewModel)
+                    if (!active) {
+                        IconButton(onClick = {
+                            val missing = missingCameraPermissions(context)
+                            if (camera) camera = false
+                            else if (missing.isEmpty()) camera = true
+                            else permissionRequest.launch(missing.toTypedArray())
+                        }) {
+                            Icon(
+                                if (camera) Icons.Default.VideocamOff else Icons.Default.Videocam,
+                                contentDescription = if (camera) "Turn off camera" else "Record yourself",
+                                tint = if (camera) BeamColors.Stop else Color.White
+                            )
+                        }
+                    }
                     IconButton(onClick = { showSettings = !showSettings }) {
                         Icon(Icons.Default.Tune, contentDescription = "Prompter settings", tint = Color.White)
                     }
                 }
             }
+        }
+
+        if (state.videoStatus != VideoStatus.IDLE) {
+            Text(
+                when (state.videoStatus) {
+                    VideoStatus.RECORDING -> "● REC %d:%02d".format(state.elapsedSeconds / 60, state.elapsedSeconds % 60)
+                    VideoStatus.SAVING -> "Saving video…"
+                    else -> "Starting camera…"
+                },
+                color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                modifier = Modifier.align(Alignment.TopCenter)
+                    .padding(top = if (!showHud) 12.dp else if (compact) 60.dp else 72.dp)
+                    .background(BeamColors.Stop, RoundedCornerShape(16.dp))
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
+            )
         }
 
         // Bottom playback bar
@@ -452,14 +515,15 @@ fun PrompterScreen(
                 }
 
                 val toggleSync = {
-                    viewModel.setSyncMode(if (s.syncMode == SyncMode.VOICE_SYNC) SyncMode.MANUAL_WPM else SyncMode.VOICE_SYNC)
+                    if (camera && !state.engine.ready) viewModel.showMessage("Download a speech model in Settings for voice sync.")
+                    else viewModel.setSyncMode(if (s.syncMode == SyncMode.VOICE_SYNC) SyncMode.MANUAL_WPM else SyncMode.VOICE_SYNC)
                 }
                 val syncIcon = if (s.syncMode == SyncMode.VOICE_SYNC) Icons.Default.Mic else Icons.Default.Speed
                 val syncLabel = if (s.syncMode == SyncMode.VOICE_SYNC) "Voice" else "${s.manualWpm} WPM"
                 if (compact) {
-                    FilledTonalIconButton(onClick = toggleSync) { Icon(syncIcon, contentDescription = "Scrolling: $syncLabel") }
+                    FilledTonalIconButton(onClick = toggleSync, enabled = !camera || !active) { Icon(syncIcon, contentDescription = "Scrolling: $syncLabel") }
                 } else {
-                    FilledTonalButton(onClick = toggleSync) {
+                    FilledTonalButton(onClick = toggleSync, enabled = !camera || !active) {
                         Icon(syncIcon, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
                         Text(syncLabel)
@@ -468,16 +532,18 @@ fun PrompterScreen(
 
                 Button(
                     onClick = startOrStop,
+                    enabled = active || !camera || (recorder != null && state.videoStatus == VideoStatus.IDLE),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (active) BeamColors.Stop else BeamColors.Go,
+                        containerColor = if (active || camera) BeamColors.Stop else BeamColors.Go,
                         contentColor = Color.White
                     )
                 ) {
-                    Icon(if (active) Icons.Default.Stop else Icons.Default.PlayArrow, contentDescription = null)
+                    Icon(if (active) Icons.Default.Stop else if (camera) Icons.Default.FiberManualRecord else Icons.Default.PlayArrow, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
                     Text(
                         when {
                             active -> "Stop"
+                            camera -> "Record"
                             s.countdownEnabled -> "Start (${s.countdownSeconds}s)"
                             else -> "Start"
                         }
@@ -526,9 +592,9 @@ fun PrompterScreen(
                     EyeLineSettings(s, update)
                     ColorSettings(s, update)
                     CueSettings(s, update)
-                    PlaybackSettings(s, update)
-                    MicrophoneSettings(state, viewModel)
-                    MirrorSettings(s, update)
+                    if (!camera || !active) PlaybackSettings(s, update)
+                    if (!camera || !active) MicrophoneSettings(state, viewModel)
+                    if (!camera) MirrorSettings(s, update)
                 }
             }
         }

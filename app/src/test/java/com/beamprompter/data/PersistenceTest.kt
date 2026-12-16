@@ -66,9 +66,21 @@ class PersistenceTest {
             eyeLineColor = 0xFF4ADE80, markerShape = MarkerShape.CHEVRON, markerSides = MarkerSides.LEFT, markerSizeDp = 30f,
             eyeLineThicknessDp = 3f, eyeLineOpacity = 0.6f, eyeLineDashed = true, readingBand = true, textColor = 0xFFFDE047,
             countdownEnabled = false, countdownSeconds = 7, micDeviceId = 42, audioSource = AudioSourceChoice.UNPROCESSED,
-            githubToken = "github_pat_x", autoInstallUpdates = false
+            autoInstallUpdates = false
         )
         assertEquals(settings, SettingsJson.decode(SettingsJson.encode(settings)))
+    }
+
+    @Test
+    fun `upgrading settings discards old credentials and preserves user choices`() {
+        val old = JSONObject().put("githubToken", "legacy-value").put("activeModelId", "kroko-de")
+            .put("mirrorHorizontal", true).put("autoCheckUpdates", false)
+        val loaded = SettingsJson.decode(old.toString())
+        assertEquals("kroko-de", loaded.activeModelId)
+        assertTrue(loaded.mirrorHorizontal)
+        assertTrue(!loaded.autoCheckUpdates)
+        val stored = SettingsJson.encode(loaded)
+        assertTrue("githubToken" !in stored && "legacy-value" !in stored)
     }
 
     @Test
@@ -87,16 +99,17 @@ class PersistenceTest {
     fun `newest app build is picked, ignoring models and drafts`() {
         val json = """
             [
-              {"tag_name":"model-nemotron-en-0.6b-160ms","prerelease":true,"draft":false,"assets":[{"id":1,"name":"encoder.onnx","size":5}]},
-              {"tag_name":"build-12","prerelease":false,"draft":true,"assets":[{"id":2,"name":"BeamPrompter-build-12.apk","size":5}]},
-              {"tag_name":"build-11","prerelease":false,"draft":false,"assets":[{"id":3,"name":"BeamPrompter-build-11.apk","size":40000000}]},
-              {"tag_name":"build-9","prerelease":false,"draft":false,"assets":[{"id":4,"name":"BeamPrompter-build-9.apk","size":5}]},
+              {"tag_name":"model-nemotron-en-0.6b-160ms","prerelease":true,"draft":false,"assets":[{"id":1,"name":"encoder.onnx","browser_download_url":"https://github.com/example/app/releases/download/model-demo/encoder.onnx","size":5}]},
+              {"tag_name":"build-12","prerelease":false,"draft":true,"assets":[{"id":2,"name":"BeamPrompter-build-12.apk","browser_download_url":"https://github.com/example/app/releases/download/build-12/BeamPrompter-build-12.apk","size":5}]},
+              {"tag_name":"build-11","prerelease":false,"draft":false,"assets":[{"id":3,"name":"BeamPrompter-build-11.apk","browser_download_url":"https://github.com/example/app/releases/download/build-11/BeamPrompter-build-11.apk","size":40000000}]},
+              {"tag_name":"build-9","prerelease":false,"draft":false,"assets":[{"id":4,"name":"BeamPrompter-build-9.apk","browser_download_url":"https://github.com/example/app/releases/download/build-9/BeamPrompter-build-9.apk","size":5}]},
               {"tag_name":"build-10","prerelease":false,"draft":false,"assets":[]}
             ]
         """.trimIndent()
         val latest = GitHubReleases.latestBuild(GitHubReleases.parseReleases(json))!!
         assertEquals(11, latest.number)
-        assertEquals(3L, latest.apk.id)
+        assertEquals("BeamPrompter-build-11.apk", latest.apk.name)
+        assertEquals("https://github.com/example/app/releases/download/build-11/BeamPrompter-build-11.apk", latest.apk.downloadUrl)
         assertEquals(40000000L, latest.apk.size)
     }
 

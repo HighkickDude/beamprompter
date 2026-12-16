@@ -11,7 +11,7 @@ import kotlin.coroutines.cancellation.CancellationException
 
 class GitHubException(message: String) : IOException(message)
 
-data class ReleaseAsset(val id: Long, val name: String, val size: Long)
+data class ReleaseAsset(val name: String, val size: Long, val downloadUrl: String)
 
 data class Release(
     val tag: String,
@@ -24,19 +24,14 @@ data class Release(
 data class AppBuild(val number: Int, val release: Release, val apk: ReleaseAsset)
 
 /**
- * Talks to the GitHub Releases of this app's (private) repository with the user's read-only token.
+ * Reads public GitHub releases anonymously.
  * App builds are releases tagged build-N; speech models are releases tagged model-<id>.
  */
-class GitHubReleases(private val repo: String, private val token: () -> String) {
+class GitHubReleases(private val repo: String) {
 
     fun listReleases(): List<Release> = parseReleases(getJson("/repos/$repo/releases?per_page=30"))
 
     fun releaseByTag(tag: String): Release = parseRelease(JSONObject(getJson("/repos/$repo/releases/tags/$tag")))
-
-    /** Checks the token can read the repository's releases. */
-    fun verifyAccess() {
-        getJson("/repos/$repo")
-    }
 
     /**
      * Downloads [asset] into [dest], resuming a partial download if one is there.
@@ -50,32 +45,19 @@ class GitHubReleases(private val repo: String, private val token: () -> String) 
         }
         if (dest.exists() && dest.length() > asset.size) dest.delete()
 
-        // The API answers with a redirect to a short-lived storage URL. Follow it by hand so the
-        // token is only ever sent to api.github.com.
-        val api = open("https://api.github.com/repos/$repo/releases/assets/${asset.id}").apply {
-            setRequestProperty("Accept", "application/octet-stream")
-            instanceFollowRedirects = false
-        }
-        val location = try {
-            when (val code = api.responseCode) {
-                in 300..399 -> api.getHeaderField("Location") ?: throw GitHubException("GitHub sent no download link.")
-                200 -> null
-                else -> throw errorFor(code)
-            }
-        } finally {
-            if (api.responseCode != 200) api.disconnect()
-        }
-
-        val existing = if (dest.exists()) dest.length() else 0L
-        val conn = if (location == null) api else (URL(location).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 20_000
-            readTimeout = 60_000
+        // Direct public asset links avoid an additional API request for every model file.
+        val existing = dest.length()
+        val conn = open(asset.downloadUrl).apply {
+            setRequestProperty("Accept-Encoding", "identity")
             if (existing > 0) setRequestProperty("Range", "bytes=$existing-")
         }
         try {
             val code = conn.responseCode
             val append = code == 206
-            if (code != 200 && code != 206) throw GitHubException("Download failed (HTTP $code).")
+            if (code != 200 && code != 206) throw errorFor(code)
+            if (append && conn.getHeaderField("Content-Range")?.startsWith("bytes $existing-") != true) {
+                throw GitHubException("Unexpected file range. Try the download again.")
+            }
             var done = if (append) existing else 0L
             conn.inputStream.use { input ->
                 FileOutputStream(dest, append).use { out ->
@@ -106,6 +88,7 @@ class GitHubReleases(private val repo: String, private val token: () -> String) 
     private fun getJson(path: String): String {
         val conn = open("https://api.github.com$path").apply {
             setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
         }
         try {
             val code = conn.responseCode
@@ -117,22 +100,17 @@ class GitHubReleases(private val repo: String, private val token: () -> String) 
     }
 
     private fun open(url: String): HttpURLConnection {
-        val t = token().trim()
-        if (t.isEmpty()) throw GitHubException("Add your GitHub token in Settings first.")
         return (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 20_000
             readTimeout = 60_000
-            setRequestProperty("Authorization", "Bearer $t")
-            setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
             setRequestProperty("User-Agent", "BeamPrompter")
         }
     }
 
     private fun errorFor(code: Int) = GitHubException(
         when (code) {
-            401 -> "GitHub didn't accept the token. It may be mistyped or expired."
-            403 -> "GitHub refused the request (HTTP 403). The token may lack Contents: read access, or the rate limit was hit."
-            404 -> "Not found. Make sure the token has access to the $repo repository."
+            403, 429 -> "GitHub temporarily refused the request. Please try again later."
+            404 -> "This release isn't available yet. Try again after it has been published."
             else -> "GitHub answered HTTP $code."
         }
     )
@@ -149,7 +127,7 @@ class GitHubReleases(private val repo: String, private val token: () -> String) 
             val assetsJson = o.optJSONArray("assets") ?: JSONArray()
             val assets = (0 until assetsJson.length()).map { i ->
                 val a = assetsJson.getJSONObject(i)
-                ReleaseAsset(a.getLong("id"), a.getString("name"), a.optLong("size"))
+                ReleaseAsset(a.getString("name"), a.getLong("size"), a.getString("browser_download_url"))
             }
             return Release(
                 tag = o.optString("tag_name"),

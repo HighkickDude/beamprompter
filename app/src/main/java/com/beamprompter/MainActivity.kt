@@ -52,6 +52,14 @@ class MainActivity : ComponentActivity() {
         viewModel.onForeground()
     }
 
+    override fun onResume() {
+        super.onResume()
+        // The selfie camera can request microphone access alongside camera access.
+        hasMicPermission = ContextCompat.checkSelfPermission(
+            this, Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         // System bars come back after dialogs (like the mic prompt); hide them again.
@@ -59,8 +67,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        super.onStop()
+        // Request finalization before the activity finishes releasing its camera use cases.
         viewModel.onBackground()
+        super.onStop()
     }
 
     private fun enableImmersiveFullscreen() {

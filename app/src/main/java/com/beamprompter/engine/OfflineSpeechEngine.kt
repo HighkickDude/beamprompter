@@ -23,6 +23,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -56,6 +59,7 @@ class OfflineSpeechEngine(private val context: Context) {
 
     @Volatile private var recognizer: OnlineRecognizer? = null
     @Volatile private var recordingJob: Job? = null
+    @Volatile private var recognitionJob: Job? = null
 
     var loaded: ModelLocation? = null
         private set
@@ -74,7 +78,8 @@ class OfflineSpeechEngine(private val context: Context) {
         runCatching {
             if (loaded == location && recognizer != null) return@runCatching location
 
-            recordingJob?.cancelAndJoin()
+            // A model finishing its download must not cancel a fixed-speed camera take.
+            recognitionJob?.cancelAndJoin()
             recognizer?.release()
             recognizer = null
             loaded = null
@@ -122,6 +127,7 @@ class OfflineSpeechEngine(private val context: Context) {
     fun startListening(
         mic: MicSelection,
         language: String?,
+        recordAudio: ((ShortArray) -> Unit)? = null,
         onUpdate: (SpeechUpdate) -> Unit,
         onError: (String) -> Unit
     ) {
@@ -129,12 +135,17 @@ class OfflineSpeechEngine(private val context: Context) {
             onError("The speech model isn't loaded yet.")
             return
         }
-        launchSession(mic, activeRecognizer, language, onUpdate, onError)
+        launchSession(mic, activeRecognizer, language, onUpdate, onError, recordAudio)
     }
 
-    /** Only measures the input level, to check a microphone without starting a take. */
-    fun startMicTest(mic: MicSelection, onLevel: (Float) -> Unit, onError: (String) -> Unit) {
-        launchSession(mic, null, null, { onLevel(it.rmsLevel) }, onError)
+    /** Used by the mic test and by fixed-speed filming, neither of which needs a speech model. */
+    fun captureMicrophone(
+        mic: MicSelection,
+        onLevel: (Float) -> Unit,
+        onError: (String) -> Unit,
+        recordAudio: ((ShortArray) -> Unit)? = null
+    ) {
+        launchSession(mic, null, null, { onLevel(it.rmsLevel) }, onError, recordAudio)
     }
 
     private fun launchSession(
@@ -142,16 +153,18 @@ class OfflineSpeechEngine(private val context: Context) {
         activeRecognizer: OnlineRecognizer?,
         language: String?,
         onUpdate: (SpeechUpdate) -> Unit,
-        onError: (String) -> Unit
+        onError: (String) -> Unit,
+        recordAudio: ((ShortArray) -> Unit)?
     ) {
         val previous = recordingJob
         recordingJob = scope.launch(Dispatchers.IO) {
             // Wait for any earlier session to release the microphone first.
             previous?.cancelAndJoin()
             sessionLock.withLock {
-                runSession(mic, activeRecognizer, language, onUpdate, onError)
+                runSession(mic, activeRecognizer, language, onUpdate, onError, recordAudio)
             }
         }
+        if (activeRecognizer != null) recognitionJob = recordingJob
     }
 
     @SuppressLint("MissingPermission")
@@ -160,7 +173,8 @@ class OfflineSpeechEngine(private val context: Context) {
         activeRecognizer: OnlineRecognizer?,
         language: String?,
         onUpdate: (SpeechUpdate) -> Unit,
-        onError: (String) -> Unit
+        onError: (String) -> Unit,
+        recordAudio: ((ShortArray) -> Unit)?
     ) = withContext(Dispatchers.IO) {
         val bluetooth = mic.device?.isBluetooth() == true
         if (bluetooth) routeBluetooth(mic.device!!)
@@ -192,16 +206,17 @@ class OfflineSpeechEngine(private val context: Context) {
 
         val stream = activeRecognizer?.createStream()
         if (stream != null && language != null) runCatching { stream.setOption("language", language) }
-        val shortBuffer = ShortArray(CHUNK_SAMPLES)
         val floatBuffer = FloatArray(CHUNK_SAMPLES)
         var lastText = ""
         var rtf = 0f
 
         try {
             audioRecord.startRecording()
-            while (isActive) {
-                val read = audioRecord.read(shortBuffer, 0, shortBuffer.size)
-                if (read <= 0) continue
+            check(audioRecord.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Microphone unavailable." }
+            // A slow recognition model must never cause gaps in the saved audio. Capture continuously
+            // on a separate coroutine and bound only the backlog waiting for speech recognition.
+            consumeMicrophone(audioRecord, recordAudio) { shortBuffer ->
+                val read = shortBuffer.size
 
                 var sumSq = 0.0
                 for (i in 0 until read) {
@@ -213,7 +228,7 @@ class OfflineSpeechEngine(private val context: Context) {
 
                 if (activeRecognizer == null || stream == null) {
                     onUpdate(SpeechUpdate("", false, rms, 0f))
-                    continue
+                    return@consumeMicrophone
                 }
                 val samples = if (read == floatBuffer.size) floatBuffer else floatBuffer.copyOf(read)
 
@@ -244,6 +259,33 @@ class OfflineSpeechEngine(private val context: Context) {
             audioRecord.release()
             stream?.release()
             if (bluetooth) unrouteBluetooth()
+        }
+    }
+
+    private suspend fun consumeMicrophone(
+        microphone: AudioRecord,
+        recordAudio: ((ShortArray) -> Unit)?,
+        decode: (ShortArray) -> Unit
+    ) = coroutineScope {
+        val queue = Channel<ShortArray>(20, BufferOverflow.DROP_OLDEST)
+        launch(Dispatchers.IO) {
+            try {
+                while (isActive) {
+                    val buffer = ShortArray(CHUNK_SAMPLES)
+                    val read = microphone.read(buffer, 0, buffer.size)
+                    if (!isActive) break
+                    check(read > 0) { "The microphone stopped responding." }
+                    val samples = if (read == buffer.size) buffer else buffer.copyOf(read)
+                    recordAudio?.invoke(samples)
+                    queue.trySend(samples)
+                }
+            } finally {
+                queue.close()
+            }
+        }
+        for (samples in queue) {
+            if (!isActive) break
+            decode(samples)
         }
     }
 

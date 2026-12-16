@@ -235,23 +235,16 @@ private fun speechStatus(state: UiState): Pair<String, Color> {
         model is ModelState.Downloading -> "Downloading speech model • ${(model.progress * 100).toInt()}%" to BeamColors.Warn
         state.engine.error != null -> "Speech model failed to load • fixed-speed mode still works" to BeamColors.Error
         model is ModelState.Failed -> "Speech model download failed • see Settings" to BeamColors.Error
-        !state.hasToken -> "Voice sync needs a one-time setup • see Settings" to BeamColors.Warn
         else -> "Speech model not downloaded • see Settings" to BeamColors.Warn
     }
 }
 
 @Composable
 private fun Banners(state: UiState, viewModel: AppViewModel) {
-    val needsSetup = !state.hasToken && !state.engine.ready && !state.engine.loading
     val update = state.update
     when {
-        needsSetup -> Banner(
-            text = "One-time setup: add your GitHub token so BeamPrompter can download its speech model and future updates.",
-            action = "Set up",
-            onAction = viewModel::openSettings
-        )
         state.needsModelChoice -> Banner(
-            text = "Pick a speech model for the language you'll speak. Light models suit phones; heavy ones are the most accurate.",
+            text = "Choose a speech model for voice sync, or start with fixed speed.",
             action = "Choose",
             onAction = viewModel::openSettings
         )

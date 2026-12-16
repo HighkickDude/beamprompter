@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.media.AudioDeviceCallback
+import androidx.camera.video.Recorder
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.beamprompter.BuildConfig
@@ -24,10 +25,10 @@ import com.beamprompter.engine.OfflineSpeechEngine
 import com.beamprompter.engine.ScriptToken
 import com.beamprompter.engine.SpeechModels
 import com.beamprompter.engine.VoiceSyncAligner
+import com.beamprompter.recording.VideoTake
 import com.beamprompter.update.AppUpdater
 import com.beamprompter.update.GitHubReleases
 import com.beamprompter.update.UpdateState
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,10 +36,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 
 enum class Screen { LIBRARY, PROMPTER, SETTINGS }
+enum class VideoStatus { IDLE, STARTING, RECORDING, SAVING }
 
 data class EngineStatus(
     val loading: Boolean = false,
@@ -46,12 +47,6 @@ data class EngineStatus(
     val label: String = "",
     val error: String? = null
 )
-
-sealed interface TokenCheck {
-    data object Checking : TokenCheck
-    data object Ok : TokenCheck
-    data class Failed(val message: String) : TokenCheck
-}
 
 data class UiState(
     val screen: Screen = Screen.LIBRARY,
@@ -70,6 +65,8 @@ data class UiState(
     val isRunning: Boolean = false,
     val countdownRemaining: Int = 0,
     val elapsedSeconds: Int = 0,
+    val videoStatus: VideoStatus = VideoStatus.IDLE,
+    val recordingMode: SyncMode? = null,
 
     // Speech
     val engine: EngineStatus = EngineStatus(),
@@ -88,14 +85,12 @@ data class UiState(
     val update: UpdateState = UpdateState.Idle,
     val currentBuild: Int = BuildConfig.VERSION_CODE,
     val canInstallUpdates: Boolean = false,
-    val tokenCheck: TokenCheck? = null,
 
     val message: String? = null
 ) {
     val selectedScript get() = library.script(selectedScriptId)
     val activeModel: ModelSpec get() = ModelCatalog.byId(settings.activeModelId)
     val activeModelState: ModelState? get() = models[activeModel.id]
-    val hasToken: Boolean get() = settings.githubToken.isNotBlank()
 
     /** A fresh install where no speech model has been picked yet. */
     val needsModelChoice: Boolean
@@ -108,7 +103,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val settingsStore = SettingsStore(app)
     private val library = ScriptLibrary(File(app.filesDir, "library.json"), viewModelScope)
-    private val github = GitHubReleases(BuildConfig.GITHUB_REPO) { settingsStore.settings.value.githubToken }
+    private val github = GitHubReleases(BuildConfig.GITHUB_REPO)
     private val models = run {
         ModelCatalog.load(app)
         SpeechModels(app, github)
@@ -162,10 +157,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         prepareSpeechModel()
-        if (settings.hasTokenAndAutoCheck()) checkForUpdates(auto = true)
+        if (settings.autoCheckUpdates) checkForUpdates(auto = true)
     }
-
-    private fun PrompterSettings.hasTokenAndAutoCheck() = githubToken.isNotBlank() && autoCheckUpdates
 
     /* ---------------------------------------------------------------------------------------- */
     /* Library                                                                                  */
@@ -225,7 +218,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun updateSettings(transform: (PrompterSettings) -> PrompterSettings) {
         val before = settings
-        settingsStore.update(transform)
+        settingsStore.update { current ->
+            val requested = transform(current)
+            if (videoTake == null) requested else requested.copy(
+                micDeviceId = current.micDeviceId, audioSource = current.audioSource,
+                syncMode = current.syncMode, recognitionLanguage = current.recognitionLanguage
+            )
+        }
         val after = settings
         if (before.syncMode != after.syncMode && _ui.value.isRunning) {
             stopPrompting()
@@ -248,23 +247,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeSettings() {
         stopMicTest()
-        _ui.update { it.copy(screen = Screen.LIBRARY, tokenCheck = null) }
+        _ui.update { it.copy(screen = Screen.LIBRARY) }
         maybeAutoInstall()
-    }
-
-    fun saveToken(token: String) {
-        updateSettings { it.copy(githubToken = token.trim()) }
-        _ui.update { it.copy(tokenCheck = TokenCheck.Checking) }
-        viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { github.verifyAccess() } }
-            _ui.update {
-                it.copy(tokenCheck = result.fold({ TokenCheck.Ok }, { e -> TokenCheck.Failed(e.message ?: "Token check failed") }))
-            }
-            if (result.isSuccess) {
-                prepareSpeechModel()
-                checkForUpdates(auto = false)
-            }
-        }
     }
 
     fun refreshMics() = _ui.update { it.copy(mics = micDevices.list()) }
@@ -274,7 +258,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun startMicTest() {
         if (_ui.value.isRunning) return
         _ui.update { it.copy(micTestLevel = 0f) }
-        engine.startMicTest(
+        engine.captureMicrophone(
             micSelection(),
             onLevel = { level -> _ui.update { if (it.micTestLevel == null) it else it.copy(micTestLevel = level) } },
             onError = { err -> _ui.update { it.copy(micTestLevel = null, message = err) } }
@@ -299,8 +283,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             location != null -> loadModel(location)
             // A fresh install waits for the user to pick a model for their language and device.
             settings.activeModelId.isBlank() -> _ui.update { it.copy(engine = EngineStatus()) }
-            settings.githubToken.isNotBlank() -> downloadModel(spec)
-            else -> _ui.update { it.copy(engine = EngineStatus()) }
+            else -> {
+                // The old recognizer may still be in memory while a different model downloads.
+                // Do not start a voice take on it and lose the mic when the download finishes.
+                _ui.update { it.copy(engine = EngineStatus()) }
+                downloadModel(spec)
+            }
         }
     }
 
@@ -367,6 +355,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun installUpdate() {
+        if (_ui.value.videoStatus != VideoStatus.IDLE) {
+            showMessage("Finish saving your video before installing an update.")
+            return
+        }
         val ready = _ui.value.update as? UpdateState.ReadyToInstall ?: return
         if (!updater.canInstall()) {
             _ui.update { it.copy(canInstallUpdates = false) }
@@ -382,8 +374,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun maybeAutoInstall() {
         val state = _ui.value
-        if (!settings.autoInstallUpdates) return
-        if (state.screen == Screen.PROMPTER || state.isRunning || state.countdownRemaining > 0) return
+        if (!settings.autoInstallUpdates || !foreground) return
+        if (state.screen != Screen.LIBRARY || state.isRunning || state.countdownRemaining > 0 ||
+            state.videoStatus != VideoStatus.IDLE) return
         if (state.update !is UpdateState.ReadyToInstall || !updater.canInstall()) return
         installUpdate()
     }
@@ -392,14 +385,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /* App lifecycle                                                                            */
     /* ---------------------------------------------------------------------------------------- */
 
+    private var foreground = false
+
     /** Updates are checked once per app start (in init); coming back to the app only installs a ready one. */
     fun onForeground() {
+        foreground = true
         refreshMics()
         _ui.update { it.copy(canInstallUpdates = updater.canInstall()) }
         maybeAutoInstall()
     }
 
     fun onBackground() {
+        foreground = false
         // Android cuts background apps off from the mic, so stop cleanly instead of going deaf.
         stopPrompting()
         stopMicTest()
@@ -434,6 +431,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setSyncMode(mode: SyncMode) {
+        if (videoTake != null) return
         val wasRunning = _ui.value.isRunning
         if (wasRunning) stopPrompting()
         updateSettings { it.copy(syncMode = mode) }
@@ -456,16 +454,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun resetToTop() {
         aligner.reset()
-        _ui.update { it.copy(activeWordIndex = 0, lastHeardText = "", elapsedSeconds = 0) }
+        _ui.update { it.copy(activeWordIndex = 0, lastHeardText = "",
+            elapsedSeconds = if (videoTake != null) it.elapsedSeconds else 0) }
     }
 
-    fun toggleStartStop() {
+    private var videoTake: VideoTake? = null
+
+    fun toggleStartStop(recorder: Recorder? = null) {
         val s = _ui.value
         if (s.isRunning || s.countdownRemaining > 0) stopPrompting()
-        else startPrompting(withCountdown = settings.countdownEnabled)
+        else if (recorder != null && s.videoStatus == VideoStatus.SAVING) showMessage("Finishing your previous video.")
+        else startPrompting(withCountdown = settings.countdownEnabled, recorder = recorder)
     }
 
-    fun startPrompting(withCountdown: Boolean) {
+    private fun startPrompting(withCountdown: Boolean, recorder: Recorder? = null) {
         stopMicTest()
         countdownJob?.cancel()
         if (withCountdown && settings.countdownSeconds > 0) {
@@ -475,14 +477,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     delay(1000)
                 }
                 _ui.update { it.copy(countdownRemaining = 0) }
-                beginActiveSync()
+                beginActiveSync(recorder)
             }
         } else {
-            beginActiveSync()
+            beginActiveSync(recorder)
         }
     }
 
-    private fun beginActiveSync() {
+    private fun beginActiveSync(recorder: Recorder?) {
+        // A fresh install can film straight away, even before downloading a speech model.
+        val mode = if (recorder != null && !_ui.value.engine.ready) SyncMode.MANUAL_WPM else settings.syncMode
+        if (recorder != null) {
+            val take = VideoTake(getApplication(),
+                onStarted = { _ui.update { it.copy(videoStatus = VideoStatus.RECORDING) } },
+                onInterrupted = ::stopPrompting,
+                onResult = { message ->
+                    _ui.update { it.copy(videoStatus = VideoStatus.IDLE, message = message) }
+                    maybeAutoInstall()
+                }
+            )
+            try {
+                take.start(recorder)
+            } catch (e: Exception) {
+                showMessage("Couldn’t start recording. ${e.message.orEmpty()}")
+                return
+            }
+            videoTake = take
+            _ui.update { it.copy(videoStatus = VideoStatus.STARTING, recordingMode = mode, elapsedSeconds = 0) }
+        }
         _ui.update { it.copy(isRunning = true) }
         elapsedJob?.cancel()
         elapsedJob = viewModelScope.launch {
@@ -492,9 +514,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
 
-        when (settings.syncMode) {
+        when (mode) {
             SyncMode.VOICE_SYNC -> startListening()
             SyncMode.MANUAL_WPM -> {
+                videoTake?.let { take ->
+                    engine.captureMicrophone(micSelection(), onLevel = { rms ->
+                        _ui.update { if (it.isRunning) it.copy(micLevel = rms) else it }
+                    }, onError = ::microphoneFailed, recordAudio = take::accept)
+                }
                 manualScrollJob?.cancel()
                 manualScrollJob = viewModelScope.launch {
                     while (true) {
@@ -504,7 +531,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         if (state.activeWordIndex < state.tokens.lastIndex) {
                             jumpToWord(state.activeWordIndex + 1)
                         } else {
-                            stopPrompting()
+                            // Leave room for the speaker to finish the last line and hold for an edit.
+                            if (videoTake == null) stopPrompting()
                             break
                         }
                     }
@@ -514,7 +542,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun startListening() {
-        if (!engine.isReady) {
+        if (!_ui.value.engine.ready || !engine.isReady) {
             stopPrompting()
             showMessage(
                 if (_ui.value.engine.loading) "The speech model is still loading. Try again in a moment, or use manual speed."
@@ -529,6 +557,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         engine.startListening(
             micSelection(),
             language,
+            recordAudio = videoTake?.let { it::accept },
             onUpdate = onUpdate@{ update ->
                 // A last chunk can still arrive just after Stop; ignore it.
                 if (!_ui.value.isRunning) return@onUpdate
@@ -546,11 +575,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
             },
-            onError = { err ->
-                elapsedJob?.cancel()
-                _ui.update { it.copy(isRunning = false, micLevel = 0f, message = err) }
-            }
+            onError = ::microphoneFailed
         )
+    }
+
+    private fun microphoneFailed(error: String) {
+        viewModelScope.launch {
+            stopPrompting()
+            showMessage(error)
+        }
     }
 
     fun stopPrompting() {
@@ -558,10 +591,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         manualScrollJob?.cancel()
         elapsedJob?.cancel()
         if (_ui.value.isRunning) engine.stopListening()
+        videoTake?.let {
+            videoTake = null
+            _ui.update { state -> state.copy(videoStatus = VideoStatus.SAVING, recordingMode = null) }
+            it.stop()
+        }
         _ui.update { it.copy(isRunning = false, countdownRemaining = 0, micLevel = 0f) }
     }
 
     override fun onCleared() {
+        stopPrompting()
         super.onCleared()
         micDevices.unwatch(micCallback)
         library.flush()

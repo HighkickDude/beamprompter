@@ -62,7 +62,7 @@ enum class AudioSourceChoice(val label: String, val source: Int, val detail: Str
 
 data class PrompterSettings(
     // Rig
-    val mirrorHorizontal: Boolean = true,
+    val mirrorHorizontal: Boolean = false,
     val mirrorVertical: Boolean = false,
 
     // Text
@@ -117,7 +117,6 @@ data class PrompterSettings(
     val activeModelId: String = "",
     /** Language hint for models that take one (Nemotron 3.5); "auto" detects it. */
     val recognitionLanguage: String = "auto",
-    val githubToken: String = "",
     val autoCheckUpdates: Boolean = true,
     val autoInstallUpdates: Boolean = true
 )
@@ -163,7 +162,6 @@ object SettingsJson {
         put("audioSource", s.audioSource.name)
         put("activeModelId", s.activeModelId)
         put("recognitionLanguage", s.recognitionLanguage)
-        put("githubToken", s.githubToken)
         put("autoCheckUpdates", s.autoCheckUpdates)
         put("autoInstallUpdates", s.autoInstallUpdates)
     }.toString()
@@ -212,7 +210,6 @@ object SettingsJson {
             audioSource = enumOr(o.optString("audioSource"), d.audioSource),
             activeModelId = o.optString("activeModelId", d.activeModelId),
             recognitionLanguage = o.optString("recognitionLanguage", d.recognitionLanguage),
-            githubToken = o.optString("githubToken", d.githubToken),
             autoCheckUpdates = o.optBoolean("autoCheckUpdates", d.autoCheckUpdates),
             autoInstallUpdates = o.optBoolean("autoInstallUpdates", d.autoInstallUpdates)
         )
@@ -238,8 +235,14 @@ class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("beamprompter_settings", Context.MODE_PRIVATE)
 
     private val _settings = MutableStateFlow(
-        prefs.getString(KEY, null)?.let { runCatching { SettingsJson.decode(it) }.getOrNull() }
-            ?: defaultsFor(context)
+        prefs.getString(KEY, null)?.let { saved ->
+            val loaded = runCatching { SettingsJson.decode(saved) }.getOrNull() ?: defaultsFor(context)
+            // Remove legacy credentials on first launch after upgrading, even if no setting is edited.
+            if (saved.contains("\"githubToken\"")) {
+                prefs.edit().putString(KEY, SettingsJson.encode(loaded)).apply()
+            }
+            loaded
+        } ?: defaultsFor(context)
     )
     val settings: StateFlow<PrompterSettings> = _settings.asStateFlow()
 

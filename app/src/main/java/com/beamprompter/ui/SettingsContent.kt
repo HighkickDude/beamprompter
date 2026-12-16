@@ -1,7 +1,5 @@
 package com.beamprompter.ui
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,7 +14,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -31,7 +28,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -48,8 +44,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beamprompter.data.AudioSourceChoice
@@ -263,45 +257,8 @@ private fun MicRow(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 /* ------------------------------------------------------------------------------------------ */
-/* App settings: speech model, GitHub access, updates                                          */
+/* App settings: speech models and updates                                                     */
 /* ------------------------------------------------------------------------------------------ */
-
-@Composable
-fun GitHubAccessSettings(state: UiState, viewModel: AppViewModel) {
-    val context = LocalContext.current
-    var token by remember { mutableStateOf(state.settings.githubToken) }
-    SettingsSection(
-        "GitHub access",
-        summary = if (state.hasToken) "Token saved" else "Needs a token"
-    ) {
-        Hint(
-            "BeamPrompter gets its speech model and updates from your private repository's Releases page. " +
-                "It needs a read-only token: on GitHub, create a fine-grained token with access to only the beamprompter " +
-                "repository and the permission Contents: Read-only, then paste it here."
-        )
-        TextButton(onClick = {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/settings/personal-access-tokens/new")))
-        }) { Text("Create a token on GitHub") }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedTextField(
-                value = token,
-                onValueChange = { token = it },
-                label = { Text("GitHub token") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                modifier = Modifier.weight(1f).textFieldZone()
-            )
-            Button(onClick = { viewModel.saveToken(token) }, enabled = token.isNotBlank()) { Text("Save") }
-        }
-        when (val check = state.tokenCheck) {
-            TokenCheck.Checking -> Hint("Checking the token…")
-            TokenCheck.Ok -> Text("Token works.", color = BeamColors.Ready, fontSize = 13.sp)
-            is TokenCheck.Failed -> Text(check.message, color = BeamColors.Error, fontSize = 13.sp)
-            null -> if (state.hasToken) Hint("A token is saved.")
-        }
-    }
-}
 
 @Composable
 fun SpeechModelSettings(state: UiState, viewModel: AppViewModel) {
@@ -401,7 +358,7 @@ private fun ModelCard(spec: ModelSpec, state: UiState, viewModel: AppViewModel) 
                             Hint("About ${spec.approxSizeMb} MB")
                             Spacer(Modifier.weight(1f))
                         }
-                        TextButton(onClick = { viewModel.selectModel(spec.id) }, enabled = state.hasToken) {
+                        TextButton(onClick = { viewModel.selectModel(spec.id) }) {
                             Text(if (modelState is ModelState.Failed) "Retry" else "Download & use")
                         }
                     }
@@ -418,7 +375,7 @@ fun UpdateSettings(state: UiState, viewModel: AppViewModel) {
     SettingsSection("Updates", summary = "Installed: build ${state.currentBuild}") {
         Text("Installed: build ${state.currentBuild}", color = Color.White, fontSize = 14.sp)
         val status = when (val u = state.update) {
-            UpdateState.Idle -> if (state.hasToken) "Not checked yet." else "Add a GitHub token above to get updates."
+            UpdateState.Idle -> "Not checked yet."
             UpdateState.Checking -> "Checking…"
             is UpdateState.UpToDate -> "Up to date."
             is UpdateState.Available -> "Build ${u.build.number} is available (${u.build.apk.size / 1_000_000} MB)."
@@ -435,7 +392,7 @@ fun UpdateSettings(state: UiState, viewModel: AppViewModel) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedButton(
                 onClick = { viewModel.checkForUpdates(auto = false) },
-                enabled = state.hasToken && state.update !is UpdateState.Checking && state.update !is UpdateState.Downloading
+                enabled = state.update !is UpdateState.Checking && state.update !is UpdateState.Downloading
             ) { Text("Check now") }
             when (state.update) {
                 is UpdateState.Available -> Button(onClick = viewModel::downloadUpdate) { Text("Download update") }
@@ -469,7 +426,6 @@ fun UpdateSettings(state: UiState, viewModel: AppViewModel) {
 fun SettingsScreen(state: UiState, viewModel: AppViewModel) {
     val update = viewModel::updateSettings
     Scaffold(
-        modifier = Modifier.dismissKeyboardOnTapOutside(),
         topBar = {
             TopAppBar(
                 title = { Text("Settings", fontWeight = FontWeight.Bold) },
@@ -483,7 +439,6 @@ fun SettingsScreen(state: UiState, viewModel: AppViewModel) {
     ) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
             val appSettings: @Composable () -> Unit = {
-                GitHubAccessSettings(state, viewModel)
                 SpeechModelSettings(state, viewModel)
                 MicrophoneSettings(state, viewModel)
                 UpdateSettings(state, viewModel)

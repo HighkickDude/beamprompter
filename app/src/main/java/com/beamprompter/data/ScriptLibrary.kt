@@ -179,11 +179,16 @@ class ScriptLibrary(private val file: File, private val scope: CoroutineScope) {
 
     companion object {
         val WELCOME_SCRIPT = """
-Welcome back to the studio. Today we are testing our new offline voice-synced teleprompter running right on the Galaxy Tab S8 Plus.
+[LOOK AT THE LENS]
+Welcome to BeamPrompter. This is my first take.
 
-Because the speech recognition model runs completely offline on the tablet's processor, there is no internet latency and zero cloud subscription required.
+[SMILE]
+I can read the words right over the camera preview. When I play the video back, the script and these little reminders disappear.
 
-If you pause to catch your breath, or go off-script for a moment to add a quick side note, the prompter simply waits for you. The moment you pick back up on the script, the text glides smoothly back into sync with your eye line.
+If I want another go, I can tap a word or drag the line back to the markers.
+
+[PAUSE]
+And that's a wrap.
 """.trimIndent()
     }
 }

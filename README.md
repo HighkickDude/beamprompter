@@ -2,10 +2,43 @@
 
 # BeamPrompter
 
-A voice-synced teleprompter for a beamsplitter rig, built for the Samsung Galaxy Tab S8+ and
-working on Android phones too.
-Speech recognition runs fully offline on the tablet, and the script follows your voice:
-it waits while you ad-lib and catches up if you skip a line.
+Read a script over your front camera while recording yourself on a phone or tablet.
+The video contains your picture and microphone audio. The script, cues and controls stay on screen.
+
+**[Open the web prompter](https://highkickdude.github.io/beamprompter/)** &nbsp; · &nbsp;
+**[Download the Android APK](https://github.com/HighkickDude/beamprompter/releases/latest)** &nbsp; · &nbsp;
+**[Build the iPhone and iPad app](apple/README.md)**
+
+## Record your first take
+
+**iPhone and iPad in Safari** &nbsp; Open the [web prompter](https://highkickdude.github.io/beamprompter/),
+paste or import a script, then tap **Open camera**. Allow camera and microphone access.
+Tap **Record**, read the script, then tap **Stop**. Review the take and use **Share / Save**
+or **Download** before leaving the page. Keep the tab open during recording. Long takes
+need more memory. Choose **Rehearse** to read without the camera.
+
+**Android** &nbsp; Install the latest APK on an ARM64 phone or tablet running Android 8 or later.
+Choose a script, tap **Prompt**, then the video camera icon. Allow camera and microphone
+access and wait for the preview. Tap **Record**, then **Stop** when you finish. Wait for
+the saved message. The MP4 appears in your gallery under `Movies/BeamPrompter`. Older
+Android versions also need storage access. Leave space for the temporary recording while the
+app saves. The selected mic feeds both the video and voice sync at 16 kHz mono.
+
+**Native iPhone and iPad app** &nbsp; The [SwiftUI project](apple/) targets iOS and iPadOS 17 and later.
+It requires Xcode and Apple signing for installation on a device. In **Prompt**, enable the
+camera and tap **Record**. Open **Takes** in the library to play, share or save a movie to Photos.
+
+| Version | Scrolling | Where scripts are saved |
+| --- | --- | --- |
+| Web | Adjustable fixed speed | Current browser on this device |
+| Android | Fixed speed or offline voice sync with a downloaded model | App library, organized by project |
+| Native iPhone and iPad | Fixed speed or Apple on-device speech recognition where supported | App library |
+
+No GitHub account is required. BeamPrompter does not upload scripts, microphone audio or video.
+Device backups, photo sync and the destinations you share to depend on your settings.
+Each version keeps a separate library. Import a plain text file to use the same script on another device.
+
+## Android features
 
 - **Offline streaming speech recognition** with [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx),
   with a choice of 12 models in Settings:
@@ -40,34 +73,22 @@ it waits while you ad-lib and catches up if you skip a line.
 
 `design/mockup.html` is an interactive mockup of the first version, which opens in any browser.
 
-## Install on the tablet
+## Android speech models and updates
 
-The app is about 50 MB. It downloads the speech model you pick (30–670 MB) once.
+Recording works at fixed speed without downloading a model. For voice sync, go to
+**Settings → Speech model**, expand a group, and tap **Download & use**. The first
+download is about 30–670 MB depending on the model. If the RTF figure in the prompter
+turns red, the model is falling behind. Try a lighter one.
 
-1. On the tablet, open `github.com/<you>/beamprompter/releases/latest` and tap the `.apk`.
-2. Tap the APK in **My Files**. If Samsung blocks unknown apps, tap **Settings**, allow **My Files**,
-   go back and tap **Install**. If Play Protect warns about an unknown developer, choose
-   **More details → Install anyway** (normal for a self-built app).
-3. Open **BeamPrompter**, tap **Grant Mic**, then **Set up** on the banner.
-4. The repository is private, so the app needs a read-only token to download from it. Tap
-   **Create a token on GitHub** and make a fine-grained token with:
-   - **Repository access:** Only select repositories → `beamprompter`
-   - **Permissions:** Contents → Read-only
-   - **Expiration:** as long as you like (when it expires, paste a new one here)
+Updates and models download from public GitHub releases. The app checks for updates once
+on startup by default. Change automatic checks and installation under **Settings → Updates**.
+Android may ask for permission to install updates.
 
-   Copy the token, paste it into **GitHub token** and tap **Save**.
-5. Under **Speech model**, pick one for your language and device and tap **Download & use**.
-6. Tap **Allow BeamPrompter to install updates** under Updates and switch it on.
+**Upgrading from builds 3–8** &nbsp; Install the latest APK over your existing app to preserve
+your library and settings. The new app drops the saved GitHub token on first launch.
+If you created a token just for BeamPrompter, you can revoke it in your GitHub account.
 
-From then on, the app checks for a new build once each time it starts, downloads it in the
-background, and installs it when you're in the script library (never during a take). Turn that off
-in Settings → Updates to install updates yourself.
-
-During voice sync the top bar shows a speed figure (RTF, decoding time ÷ speaking time).
-Green means the model comfortably keeps up; red means it falls behind, and a lighter model is the
-better choice.
-
-## Build it yourself
+## Build Android
 
 Needs JDK 17 and the Android SDK (Android Studio includes both).
 
@@ -101,7 +122,10 @@ downloads. To offer another sherpa-onnx streaming transducer, add it to `models.
 ## Project layout
 
 ```
+apple/                            native iOS and iPadOS app, XcodeGen project and tests
+docs/                             static web prompter served by GitHub Pages
 app/src/main/java/com/beamprompter/
+  recording/                      Android camera takes, audio encoding and gallery export
   MainActivity.kt                 permissions, fullscreen, keep screen on
   data/ScriptLibrary.kt           projects and scripts, saved as JSON
   data/PrompterSettings.kt        every display, playback, mic and update setting
@@ -109,7 +133,7 @@ app/src/main/java/com/beamprompter/
   engine/OfflineSpeechEngine.kt   microphone → sherpa-onnx streaming recognizer
   engine/SpeechModels.kt          model catalog and one-time download
   engine/MicDevices.kt            lists microphones
-  update/GitHubReleases.kt        reads the private repo's releases with the token
+  update/GitHubReleases.kt        public release listings and resumable downloads
   update/AppUpdater.kt            downloads and installs new builds
   ui/AppViewModel.kt              app state, voice/fixed-speed sync, countdown
   ui/LibraryScreen.kt             projects, scripts, editor

@@ -35,13 +35,24 @@ function time(seconds) {
   return Math.floor(seconds / 60) + ":" + String(Math.floor(seconds % 60)).padStart(2, "0");
 }
 
+// Only invoke a word segmenter where whitespace isn't enough to locate a word.
+const segmenter = Intl.Segmenter && new Intl.Segmenter(undefined, { granularity: "word" });
+function* splitWords(text) {
+  for (const word of text.match(/\s+|\S+/g) || []) {
+    if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u.test(word)) {
+      if (segmenter) for (const part of segmenter.segment(word)) yield part.segment;
+      else yield* word;
+    } else yield word;
+  }
+}
+
 // Keep the original whitespace and every cue. Neither consumes reading time.
 function tokenize(text) {
   const tokens = [];
   let count = 0;
   for (const part of text.split(/(\[[^\]]*\])/g)) {
     if (part.startsWith("[") && part.endsWith("]")) tokens.push({ text: part, cue: true });
-    else for (const word of part.match(/\s+|\S+/g) || []) {
+    else for (const word of splitWords(part)) {
       tokens.push({ text: word, index: /[\p{L}\p{N}]/u.test(word) ? count++ : undefined });
     }
   }
@@ -219,7 +230,7 @@ async function play(value) {
   } else if (!wakeLock && navigator.wakeLock) {
     try {
       const lock = await navigator.wakeLock.request("screen");
-      if (playing || camera.recorder) wakeLock = lock;
+      if ((playing || camera.recorder) && !wakeLock) wakeLock = lock;
       else lock.release();
     } catch { /* Low power mode can prevent wake locks. */ }
   }
@@ -319,6 +330,7 @@ $("record").onclick = () => {
   if (counting) {
     clearInterval(timer);
     counting = false;
+    $("toggle").disabled = $("reset").disabled = false;
     $("count").hidden = true;
     $("record").textContent = "Record";
     return;
@@ -331,6 +343,7 @@ $("record").onclick = () => {
   function start() {
     clearInterval(timer);
     counting = false;
+    $("toggle").disabled = $("reset").disabled = false;
     $("count").hidden = true;
     if (!camera.start()) return;
     const started = Date.now();
@@ -345,6 +358,7 @@ $("record").onclick = () => {
   }
   if (!remaining) return start();
   counting = true;
+  $("toggle").disabled = $("reset").disabled = true;
   $("count").hidden = false;
   $("count").textContent = remaining;
   $("record").textContent = "Cancel";
