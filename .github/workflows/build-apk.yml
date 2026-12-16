@@ -3,6 +3,12 @@ name: Build BeamPrompter APK
 on:
   push:
     branches: [main]
+    paths:
+      - 'app/**'
+      - 'scripts/**'
+      - 'gradle/**'
+      - 'gradle*'
+      - '*.gradle.kts'
   workflow_dispatch:
 
 permissions:
@@ -126,5 +132,5 @@ jobs:
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
             --title "BeamPrompter build ${BUILD_NUMBER}" \
-            --notes "Installed BeamPrompter updates itself (Settings → Updates). For a first install: tap the .apk below, then open it from My Files → Downloads." \
+            --notes "Android phones and tablets • Download the APK below. No GitHub account required. For iPhone or iPad, [open BeamPrompter in Safari](https://highkickdude.github.io/beamprompter/)." \
             --latest

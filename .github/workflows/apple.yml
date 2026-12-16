@@ -1,0 +1,42 @@
+name: Test BeamPrompter on iOS
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apple/**'
+      - '.github/workflows/apple.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apple
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate the Xcode project
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: Test on an available iPhone simulator
+        run: |
+          device=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          groups = json.load(sys.stdin)["devices"]
+          print(next(d["udid"] for os, devices in groups.items() if ".iOS-" in os
+                     for d in devices if d["name"].startswith("iPhone")))
+          ')
+          xcodebuild -project BeamPrompter.xcodeproj -scheme BeamPrompter \
+            -destination "platform=iOS Simulator,id=$device" \
+            -parallel-testing-enabled NO test
+      - name: Build for iPhone and iPad without a signing identity
+        run: |
+          xcodebuild -project BeamPrompter.xcodeproj -scheme BeamPrompter \
+            -destination 'generic/platform=iOS' -configuration Release \
+            CODE_SIGNING_ALLOWED=NO build
