@@ -132,5 +132,5 @@ jobs:
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
             --title "BeamPrompter build ${BUILD_NUMBER}" \
-            --notes "Android phones and tablets • Download the APK below. No GitHub account required. For iPhone or iPad, [open BeamPrompter in Safari](https://highkickdude.github.io/beamprompter/)." \
+            --notes "Android phones and tablets • Download the APK below. No GitHub account required." \
             --latest

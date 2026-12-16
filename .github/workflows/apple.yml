@@ -1,4 +1,4 @@
-name: Test BeamPrompter on iOS
+name: Test and package BeamPrompter for iOS
 
 on:
   push:
@@ -39,4 +39,20 @@ jobs:
         run: |
           xcodebuild -project BeamPrompter.xcodeproj -scheme BeamPrompter \
             -destination 'generic/platform=iOS' -configuration Release \
-            CODE_SIGNING_ALLOWED=NO build
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" CODE_SIGNING_ALLOWED=NO build
+      - name: Package the device build for personal signing
+        run: |
+          cd "$RUNNER_TEMP"
+          mkdir Payload
+          app=Payload/BeamPrompter.app
+          cp -R DerivedData/Build/Products/Release-iphoneos/BeamPrompter.app "$app"
+          plutil -lint "$app/Info.plist"
+          xcrun lipo "$app/BeamPrompter" -verify_arch arm64
+          zip -qry BeamPrompter-unsigned.ipa Payload
+          unzip -tq BeamPrompter-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BeamPrompter-iOS
+          path: ${{ runner.temp }}/BeamPrompter-unsigned.ipa
+          if-no-files-found: error
