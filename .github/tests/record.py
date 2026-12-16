@@ -16,11 +16,16 @@ def tap(label):
         dump = adb("exec-out", "uiautomator", "dump", "/dev/tty")
         if "</hierarchy>" in dump:
             root = ET.fromstring(dump[:dump.index("</hierarchy>") + len("</hierarchy>")])
+            # The first immersive activity on a new Android device gets a system tutorial.
+            tutorial = any(n.get("text") == "Viewing full screen" for n in root.iter("node"))
+            target = "GOT IT" if tutorial else label
             for node in root.iter("node"):
-                if label in (node.get("text"), node.get("content-desc")) and node.get("enabled") == "true":
+                if target in (node.get("text"), node.get("content-desc")) and node.get("enabled") == "true":
                     left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
-                    print("Tap", label, flush=True)
+                    print("Tap", target, flush=True)
                     adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+                    if tutorial:
+                        break
                     return
         time.sleep(1)
     raise RuntimeError(f"Missing control {label}: {dump}")
@@ -31,6 +36,7 @@ def record():
     adb("shell", "am", "start", "-W", "-n", "com.beamprompter/.MainActivity")
     tap("Prompt")
     tap("Record yourself")
+    time.sleep(4)  # allow the virtual front camera to warm up
     tap("Record")
     time.sleep(10)  # countdown plus time to collect multiple seconds of video
     tap("Stop")
@@ -56,5 +62,5 @@ if __name__ == "__main__":
     try:
         record()
     except Exception:
-        print(adb("logcat", "-d", "-t", "100", "*:W"))
+        print(adb("logcat", "-d", "-t", "120", "CameraX:D", "Recorder:D", "AndroidRuntime:E", "*:S"))
         raise
