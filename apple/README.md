@@ -5,7 +5,7 @@ BeamPrompter runs on iOS and iPadOS 17 or later. The IPA requires personal signi
 ## Install the IPA with AltStore Classic
 
 1. Set up [AltStore Classic](https://faq.altstore.io/altstore-classic) using a Mac or Windows PC and your Apple Account. This third-party tool signs apps for your own device. Setup requires Developer Mode.
-2. Download `BeamPrompter-unsigned.ipa` to Files on your iPhone or iPad.
+2. Download [BeamPrompter-unsigned.ipa](https://github.com/HighkickDude/beamprompter/releases/download/ios-3/BeamPrompter-unsigned.ipa) to Files on your iPhone or iPad.
 3. With AltServer running on your computer, open **My Apps** in AltStore Classic, tap **+** and select the IPA.
 4. With a free Apple Account, [refresh the app](https://faq.altstore.io/altstore-classic/your-altstore) before the seven-day signing period ends. Keep AltServer available for refreshes.
 

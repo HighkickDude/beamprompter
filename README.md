@@ -2,16 +2,17 @@
 
 Read a script over your front camera while you record. The saved video includes your picture and audio. The script, cues and controls stay off camera.
 
-**[Download the latest Android APK](https://github.com/HighkickDude/beamprompter/releases/latest)** · **[iPhone and iPad installation](apple/README.md)**
-
-## Choose a version
+## Downloads
 
 | | Android | iPhone and iPad |
 | --- | --- | --- |
+| Download | [Signed APK](https://github.com/HighkickDude/beamprompter/releases/latest) | [Unsigned IPA](https://github.com/HighkickDude/beamprompter/releases/download/ios-3/BeamPrompter-unsigned.ipa) · [Installation guide](apple/README.md) |
 | Requirements | ARM64 Android 8+ | iOS or iPadOS 17+ and personal signing |
 | Scrolling | Fixed speed or offline voice sync | Fixed speed or Apple on-device voice sync where supported |
 | Scripts | Organized by project | Saved in the app |
 | Video | MP4 saved to the gallery | Review in **Takes** and export to Photos |
+
+**Installing the IPA** requires a Mac or Windows PC and an Apple Account to sign the app for your device. With a free account, refresh it every seven days.
 
 ## Record a take
 
