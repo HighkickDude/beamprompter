@@ -8,7 +8,8 @@ data class ScriptToken(
     val index: Int,
     val normalized: String,
     val rawStart: Int,
-    val rawEnd: Int
+    val rawEnd: Int,
+    val sentenceIndex: Int = 0
 )
 
 /** Stage directions written in square brackets, like [SMILE] or [PAUSE]: shown, but not spoken. */
@@ -33,7 +34,10 @@ object ScriptMarkup {
 class VoiceSyncAligner {
 
     private var scriptTokens: List<ScriptToken> = emptyList()
+    private var sentenceStarts: IntArray = IntArray(0)
     private val committedSpokenHistory = ArrayDeque<String>()
+    private var lastPartialWords: List<String> = emptyList()
+    private var ignoredPartialPrefix: List<String> = emptyList()
     private var currentCursor: Int = 0
 
     companion object {
@@ -59,8 +63,10 @@ class VoiceSyncAligner {
         private const val MAX_HISTORY = 12
         private const val MATCH_CONTEXT_WORDS = 4
 
-        // Retakes: how far back a repeated phrase is looked for, and up to where three words suffice.
-        private const val RETAKE_WINDOW = 400
+        // Retakes: look back at most the last two sentences (capped for unpunctuated text), and
+        // require four words once further back than RETAKE_NEAR within that span.
+        private const val RETAKE_SENTENCES = 2
+        private const val RETAKE_MAX_WORDS = 80
         private const val RETAKE_NEAR = 40
         private const val RETAKE_MIN_SCORE = 5.5f
 
@@ -68,6 +74,8 @@ class VoiceSyncAligner {
         fun tokenize(rawText: String): List<ScriptToken> {
             val cues = ScriptMarkup.cueRanges(rawText)
             var cueIndex = 0
+            var breakCueIndex = 0
+            var sentenceIndex = 0
             val tokens = mutableListOf<ScriptToken>()
             for (word in splitWords(rawText)) {
                 val start = word.first
@@ -75,10 +83,64 @@ class VoiceSyncAligner {
                 if (cueIndex < cues.size && start in cues[cueIndex]) continue
                 val norm = normalize(rawText.substring(word))
                 if (norm.isNotEmpty()) {
-                    tokens.add(ScriptToken(tokens.size, norm, start, word.last + 1))
+                    if (tokens.isNotEmpty()) {
+                        val prevEnd = tokens.last().rawEnd
+                        while (breakCueIndex < cues.size && cues[breakCueIndex].last < prevEnd) breakCueIndex++
+                        if (hasSentenceBreak(rawText, prevEnd, start, cues, breakCueIndex)) {
+                            sentenceIndex += 1
+                        }
+                    }
+                    tokens.add(ScriptToken(tokens.size, norm, start, word.last + 1, sentenceIndex))
                 }
             }
             return tokens
+        }
+
+        private fun isSentenceEndingPunctuation(ch: Char): Boolean = when (ch) {
+            '.', '!', '?', '…', '。', '！', '？', '।', '॥', '؟', '۔', '։', '።' -> true
+            else -> false
+        }
+
+        private fun isAsciiAlphaNum(ch: Char): Boolean =
+            ch in 'a'..'z' || ch in 'A'..'Z' || ch in '0'..'9'
+
+        /**
+         * True when the raw text between two spoken tokens ends a sentence: sentence-ending
+         * punctuation outside [bracketed cues], or a blank line separating paragraphs/sections.
+         */
+        private fun hasSentenceBreak(
+            rawText: String,
+            prevEnd: Int,
+            nextStart: Int,
+            cues: List<IntRange>,
+            cueStart: Int
+        ): Boolean {
+            if (prevEnd >= nextStart) return false
+            // A lone "." glued between ASCII letters/digits is a decimal or domain (3.50, example.com).
+            if (nextStart - prevEnd == 1 && rawText[prevEnd] == '.' &&
+                prevEnd > 0 && isAsciiAlphaNum(rawText[prevEnd - 1]) &&
+                isAsciiAlphaNum(rawText[nextStart])
+            ) {
+                return false
+            }
+
+            var cueIdx = cueStart
+            var sawNewline = false
+            for (i in prevEnd until nextStart) {
+                val ch = rawText[i]
+                if (ch == '\n') {
+                    if (sawNewline) return true
+                    sawNewline = true
+                } else if (ch != ' ' && ch != '\t' && ch != '\r') {
+                    sawNewline = false
+                }
+
+                while (cueIdx < cues.size && cues[cueIdx].last < i) cueIdx++
+                if (cueIdx < cues.size && i in cues[cueIdx]) continue
+
+                if (isSentenceEndingPunctuation(ch)) return true
+            }
+            return false
         }
 
         /** Character ranges of the words in [text]; each character of an unspaced script is its own word. */
@@ -135,7 +197,11 @@ class VoiceSyncAligner {
     @Synchronized
     fun loadScript(rawText: String): List<ScriptToken> {
         scriptTokens = tokenize(rawText)
-        reset()
+        sentenceStarts = buildSentenceStarts(scriptTokens)
+        currentCursor = 0
+        committedSpokenHistory.clear()
+        lastPartialWords = emptyList()
+        ignoredPartialPrefix = emptyList()
         return scriptTokens
     }
 
@@ -143,6 +209,7 @@ class VoiceSyncAligner {
     fun reset() {
         currentCursor = 0
         committedSpokenHistory.clear()
+        ignoredPartialPrefix = lastPartialWords
     }
 
     @Synchronized
@@ -150,6 +217,27 @@ class VoiceSyncAligner {
         if (scriptTokens.isEmpty()) return
         currentCursor = wordIndex.coerceIn(0, scriptTokens.lastIndex)
         committedSpokenHistory.clear()
+        ignoredPartialPrefix = lastPartialWords
+    }
+
+    /** Clears active utterance tracking when the microphone session stops without an endpoint. */
+    @Synchronized
+    fun endUtterance() {
+        lastPartialWords = emptyList()
+        ignoredPartialPrefix = emptyList()
+    }
+
+    private fun buildSentenceStarts(tokens: List<ScriptToken>): IntArray {
+        if (tokens.isEmpty()) return IntArray(0)
+        val starts = IntArray(tokens.last().sentenceIndex + 1)
+        var nextSentence = 0
+        for (token in tokens) {
+            if (token.sentenceIndex == nextSentence) {
+                starts[nextSentence] = token.index
+                nextSentence += 1
+            }
+        }
+        return starts
     }
 
     /**
@@ -162,7 +250,15 @@ class VoiceSyncAligner {
     fun onTranscriptUpdate(partialTranscript: String, isEndpoint: Boolean): Int {
         if (scriptTokens.isEmpty()) return 0
 
-        val partialWords = tokenizeRaw(partialTranscript)
+        val rawPartialWords = tokenizeRaw(partialTranscript)
+        val partialWords = stripIgnoredPrefix(rawPartialWords)
+        if (isEndpoint) {
+            lastPartialWords = emptyList()
+            ignoredPartialPrefix = emptyList()
+        } else if (rawPartialWords.isNotEmpty()) {
+            lastPartialWords = rawPartialWords
+        }
+
         val combined = buildList {
             addAll(committedSpokenHistory)
             addAll(partialWords)
@@ -273,14 +369,16 @@ class VoiceSyncAligner {
      * A retake: the speaker went back and is saying a passage they already read. Returns the script
      * word to move back to, or null.
      *
-     * It takes a real phrase, not a word or two: three matching words in a row (four when going back
-     * further than [RETAKE_NEAR] words), adding up to more than a couple of short common words. And the
-     * same phrase must not also fit from the current word onwards ([aheadMatch]), so a line the script
-     * repeats is read forwards rather than backwards.
+     * Lookback is limited to the last [RETAKE_SENTENCES] sentences before the cursor (capped at
+     * [RETAKE_MAX_WORDS] words if the script has no sentence boundaries). It takes a real phrase,
+     * not a word or two: three matching words in a row (four when further back than [RETAKE_NEAR]
+     * words), adding up to more than a couple of short common words. And the same phrase must not
+     * also fit from the current word onwards ([aheadMatch]), so a line the script repeats is read
+     * forwards rather than backwards.
      */
     private fun findRetake(spoken: List<String>, aheadMatch: Float): Int? {
         if (spoken.size < 3 || currentCursor == 0) return null
-        val floor = max(0, currentCursor - RETAKE_WINDOW)
+        val floor = retakeFloor(currentCursor)
         var best: Int? = null
         var bestScore = aheadMatch + 0.5f
         // Nearest first, so when the phrase was read more than once, the latest reading wins a tie.
@@ -296,6 +394,42 @@ class VoiceSyncAligner {
             }
         }
         return best
+    }
+
+    private fun retakeFloor(cursor: Int): Int {
+        if (cursor <= 0 || scriptTokens.isEmpty()) return 0
+        val lastReadSentence = scriptTokens[cursor - 1].sentenceIndex
+        val minSentence = max(0, lastReadSentence - (RETAKE_SENTENCES - 1))
+        return max(sentenceStarts[minSentence], max(0, cursor - RETAKE_MAX_WORDS))
+    }
+
+    private fun stripIgnoredPrefix(rawPartial: List<String>): List<String> {
+        if (ignoredPartialPrefix.isEmpty() || rawPartial.isEmpty()) return rawPartial
+
+        val prefixSize = ignoredPartialPrefix.size
+        if (rawPartial.size < prefixSize) {
+            val stillPrefix = rawPartial.indices.all { i ->
+                val p = ignoredPartialPrefix[i]
+                val r = rawPartial[i]
+                r == p || (i == rawPartial.lastIndex && (p.startsWith(r) || r.startsWith(p)))
+            }
+            if (stillPrefix) return emptyList()
+            ignoredPartialPrefix = emptyList()
+            return rawPartial
+        }
+
+        val matchesHead = (0 until prefixSize - 1).all { i -> rawPartial[i] == ignoredPartialPrefix[i] }
+        val lastIgnored = ignoredPartialPrefix.last()
+        val lastRaw = rawPartial[prefixSize - 1]
+        if (matchesHead && (lastRaw == lastIgnored || lastRaw.startsWith(lastIgnored))) {
+            if (lastRaw != lastIgnored) {
+                ignoredPartialPrefix = rawPartial.subList(0, prefixSize).toList()
+            }
+            return rawPartial.subList(prefixSize, rawPartial.size)
+        }
+
+        ignoredPartialPrefix = emptyList()
+        return rawPartial
     }
 
     private fun weightForWord(word: String): Float = when {

@@ -590,7 +590,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         countdownJob?.cancel()
         manualScrollJob?.cancel()
         elapsedJob?.cancel()
-        if (_ui.value.isRunning) engine.stopListening()
+        if (_ui.value.isRunning) {
+            engine.stopListening()
+            aligner.endUtterance()
+        }
         videoTake?.let {
             videoTake = null
             _ui.update { state -> state.copy(videoStatus = VideoStatus.SAVING, recordingMode = null) }

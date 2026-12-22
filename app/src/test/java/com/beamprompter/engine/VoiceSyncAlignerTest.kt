@@ -113,15 +113,88 @@ class VoiceSyncAlignerTest {
     }
 
     @Test
-    fun startingOverFromFurtherBackTakesFourWords() {
+    fun retakeReachesTwoSentencesBackRightAfterFinishingASentence() {
+        // After finishing sentence 2 and pausing, cursor is at the start of sentence 3,
+        // so the last two sentences read are sentence 2 and sentence 1.
         readEverythingUpTo("BECAUSE THE SPEECH RECOGNITION MODEL RUNS COMPLETELY OFFLINE ON THE TABLET'S PROCESSOR THERE IS NO INTERNET LATENCY AND ZERO CLOUD SUBSCRIPTION REQUIRED")
+        assertEquals(indexOf("testing"), speakWithoutPause("TODAY WE ARE TESTING"))
+    }
+
+    @Test
+    fun retakeDoesNotJumpPastLastTwoSentences() {
+        // After finishing sentence 2 (cursor at start of sentence 3), sentence 0 is three sentences back.
+        readEverythingUpTo("BECAUSE THE SPEECH RECOGNITION MODEL RUNS COMPLETELY OFFLINE ON THE TABLET'S PROCESSOR THERE IS NO INTERNET LATENCY AND ZERO CLOUD SUBSCRIPTION REQUIRED")
+        val atStartOfSentence3 = aligner.cursor
+        assertEquals(atStartOfSentence3, speakWithoutPause("WELCOME BACK TO THE STUDIO"))
+
+        // Once speaking inside sentence 3, the last two sentences are sentence 3 and sentence 2,
+        // so repeating a phrase from sentence 1 does not pull the prompter back.
         speak("IF YOU PAUSE TO CATCH YOUR BREATH OR GO OFF SCRIPT FOR A MOMENT")
-        val before = aligner.cursor
-        // Three words aren't enough to go this far back...
-        assertEquals(before, speakWithoutPause("TODAY WE ARE"))
+        val midSentence3 = aligner.cursor
+        assertEquals(midSentence3, speakWithoutPause("TODAY WE ARE TESTING OUR NEW OFFLINE"))
+        // Repeating from sentence 2 (the previous sentence) still works.
+        assertEquals(indexOf("recognition"), speakWithoutPause("BECAUSE THE SPEECH RECOGNITION"))
+    }
+
+    @Test
+    fun retakeBeyondNearDistanceWithinTwoSentencesTakesFourWords() {
+        val longTwoSentences = VoiceSyncAligner()
+        val filler = List(45) { "then" }.joinToString(" ")
+        val longTokens = longTwoSentences.loadScript(
+            "Every little detail counts right now. $filler final word."
+        )
+        longTwoSentences.jumpToWord(longTokens.lastIndex)
+        val before = longTwoSentences.cursor
+        // Three words aren't enough beyond 40 words back, even within the last two sentences...
+        assertEquals(before, longTwoSentences.onTranscriptUpdate("EVERY LITTLE DETAIL", isEndpoint = false))
         // ...a fourth is.
-        assertEquals(indexOf("testing"), aligner.onTranscriptUpdate("TODAY WE ARE TESTING", isEndpoint = false))
-        assertEquals(indexOf("our"), speakWithoutPause("TODAY WE ARE TESTING OUR"))
+        assertEquals(3, longTwoSentences.onTranscriptUpdate("EVERY LITTLE DETAIL COUNTS", isEndpoint = false))
+    }
+
+    @Test
+    fun cuesAndDecimalsDoNotSplitSentencesButBlankLinesDo() {
+        val text = """
+            First sentence costs 3.50 dollars [WAIT 2.0 SEC! SMILE.] and keeps going right here.
+            Second sentence follows smoothly.
+
+            Third section without punctuation
+
+            Fourth section without punctuation
+        """.trimIndent()
+        val parsed = VoiceSyncAligner.tokenize(text)
+        fun sentenceOf(word: String) = parsed.first { it.normalized == word }.sentenceIndex
+
+        assertEquals(0, sentenceOf("first"))
+        assertEquals(0, sentenceOf("3"))
+        assertEquals(0, sentenceOf("50"))
+        assertEquals(0, sentenceOf("keeps"))
+        assertEquals(1, sentenceOf("second"))
+        assertEquals(2, sentenceOf("third"))
+        assertEquals(3, sentenceOf("fourth"))
+    }
+
+    @Test
+    fun unpunctuatedScriptCapsRetakeLookback() {
+        val wall = VoiceSyncAligner()
+        val filler = List(110) { "filler" }.joinToString(" ")
+        val wallTokens = wall.loadScript("Every little detail counts $filler end")
+        wall.jumpToWord(wallTokens.lastIndex)
+        val before = wall.cursor
+        assertEquals(before, wall.onTranscriptUpdate("EVERY LITTLE DETAIL COUNTS", isEndpoint = false))
+    }
+
+    @Test
+    fun jumpingMidUtteranceIgnoresPreJumpWords() {
+        speakWithoutPause("WELCOME BACK TO THE STUDIO")
+        val target = indexOf("today")
+        aligner.jumpToWord(target)
+        // A stale repeat of the pre-jump partial transcript must not pull the cursor back.
+        assertEquals(target, aligner.onTranscriptUpdate("WELCOME BACK TO THE STUDIO", isEndpoint = false))
+        // New words spoken after the jump in the same utterance still advance from the new spot.
+        assertEquals(
+            indexOf("testing"),
+            aligner.onTranscriptUpdate("WELCOME BACK TO THE STUDIO TODAY WE ARE TESTING", isEndpoint = false)
+        )
     }
 
     @Test

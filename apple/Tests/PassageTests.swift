@@ -28,4 +28,28 @@ final class PassageTests: XCTestCase {
         XCTAssertEqual(passage.follow("every little detail", from: 60), 60)
         XCTAssertEqual(passage.follow("every little detail counts", from: 60), 3)
     }
+
+    func testRetakeStopsAfterTwoSentences() {
+        let passage = Passage("""
+            Welcome back to the studio today. Every little detail costs 3.50 dollars [WAIT 2.0!] right now. \
+            Because the model runs offline on device. If you pause to catch your breath we wait.
+            """)
+        let startOfSentence3 = passage.words.firstIndex { $0.value == "if" }!
+        let midSentence3 = passage.words.firstIndex { $0.value == "breath" }!
+        let detailCounts = passage.words.firstIndex { $0.value == "costs" }!
+        let runsOffline = passage.words.firstIndex { $0.value == "offline" }!
+
+        // At the start of sentence 3, sentence 1 is two sentences back (allowed), sentence 0 is three back (ignored).
+        XCTAssertEqual(passage.follow("welcome back to the studio", from: startOfSentence3), startOfSentence3)
+        XCTAssertEqual(passage.follow("every little detail costs", from: startOfSentence3), detailCounts)
+
+        // Inside sentence 3, only sentence 3 and sentence 2 are in the retake window.
+        XCTAssertEqual(passage.follow("every little detail costs", from: midSentence3), midSentence3)
+        XCTAssertEqual(passage.follow("the model runs offline", from: midSentence3), runsOffline)
+    }
+
+    func testUnpunctuatedRetakeIsCapped() {
+        let passage = Passage("every little detail counts " + String(repeating: "then ", count: 110))
+        XCTAssertEqual(passage.follow("every little detail counts", from: 110), 110)
+    }
 }
