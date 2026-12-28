@@ -30,5 +30,7 @@ class ScriptPositionsTest {
         // Another line: its first word.
         assertEquals(3, wordOnLine(tokens, secondLine, text.length, current = 1))
         assertEquals(0, wordOnLine(tokens, 0, secondLine, current = 4))
+        // Trailing space past the last word falls back to the last word rather than null.
+        assertEquals(tokens.lastIndex, wordOnLine(tokens, text.length, text.length, current = 1))
     }
 }

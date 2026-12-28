@@ -13,11 +13,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -83,6 +87,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
@@ -224,26 +229,52 @@ fun PrompterScreen(
 
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
-    // Scrolling the script by hand: whatever line is left on the eye-line once it comes to rest is
-    // where the prompter carries on from.
-    var userScrolling by remember { mutableStateOf(false) }
+    // Scrolling the script by hand: touching or dragging immediately stops auto-scroll and pauses
+    // voice sync / fixed speed so the prompter never fights your finger. Once the scroll comes to
+    // rest, the word on the eye-line becomes the new position without snapping the screen away.
+    var fingerDown by remember { mutableStateOf(false) }
+    var userDragging by remember { mutableStateOf(false) }
+    var ignoreNextTap by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var autoScrollJob by remember { mutableStateOf<Job?>(null) }
     val currentTokens by rememberUpdatedState(state.tokens)
     val currentWord by rememberUpdatedState(state.activeWordIndex)
+
+    fun cancelAutoScroll() {
+        autoScrollJob?.cancel()
+        autoScrollJob = null
+    }
+
+    DisposableEffect(viewModel) {
+        onDispose {
+            cancelAutoScroll()
+            viewModel.setUserScrolling(false)
+        }
+    }
+
     LaunchedEffect(scrollState) {
         scrollState.interactionSource.interactions.collectLatest { interaction ->
             when (interaction) {
-                is DragInteraction.Start -> userScrolling = true
+                is DragInteraction.Start -> {
+                    userDragging = true
+                    cancelAutoScroll()
+                    viewModel.setUserScrolling(true)
+                }
                 is DragInteraction.Stop, is DragInteraction.Cancel -> {
-                    delay(60) // let the fling start
-                    snapshotFlow { scrollState.isScrollInProgress }.first { !it }
+                    delay(60) // let any fling begin
+                    while (true) {
+                        snapshotFlow { !fingerDown && !scrollState.isScrollInProgress }.first { it }
+                        delay(80) // keep manual mode across quick multi-swipes
+                        if (!fingerDown && !scrollState.isScrollInProgress) break
+                    }
                     val layout = textLayout
-                    if (layout != null && layout.lineCount > 0) {
+                    val targetWord = if (layout != null && layout.lineCount > 0) {
                         // The text starts at the eye-line, so the scroll position is the eye-line's height in the text.
                         val line = layout.getLineForVerticalPosition(scrollState.value.toFloat())
                         wordOnLine(currentTokens, layout.getLineStart(line), layout.getLineEnd(line), currentWord)
-                            ?.let(viewModel::jumpToWord)
-                    }
-                    userScrolling = false
+                    } else null
+                    viewModel.finishUserScroll(targetWord)
+                    userDragging = false
                 }
             }
         }
@@ -299,9 +330,10 @@ fun PrompterScreen(
         // Always leave at least 200 dp for the text, however wide the margins are set.
         val margin = s.sideMarginDp.dp.coerceAtMost(((maxWidth - 200.dp) / 2).coerceAtLeast(0.dp))
 
-        // Glide the middle of the active line onto the eye-line (but never against a finger scrolling).
-        LaunchedEffect(state.activeWordIndex, textLayout, s.eyeLineRatio, userScrolling) {
-            if (userScrolling) return@LaunchedEffect
+        // Glide the middle of the active line onto the eye-line only on programmatic moves or
+        // layout changes, never fighting a finger touch, drag, fling, or manual scroll placement.
+        LaunchedEffect(state.autoScrollToken, textLayout?.size, textLayout?.lineCount, s.eyeLineRatio) {
+            if (fingerDown || userDragging) return@LaunchedEffect
             val layout = textLayout ?: return@LaunchedEffect
             val token = state.tokens.getOrNull(state.activeWordIndex)
             val target = if (token == null || layout.lineCount == 0) 0 else {
@@ -309,7 +341,11 @@ fun PrompterScreen(
                 val line = layout.getLineForOffset(offset)
                 ((layout.getLineTop(line) + layout.getLineBottom(line)) / 2).toInt()
             }
-            scrollState.animateScrollTo(target, tween(durationMillis = s.scrollDurationMs, easing = FastOutSlowInEasing))
+            cancelAutoScroll()
+            if (scrollState.value == target) return@LaunchedEffect
+            autoScrollJob = scope.launch {
+                scrollState.animateScrollTo(target, tween(durationMillis = s.scrollDurationMs, easing = FastOutSlowInEasing))
+            }
         }
 
         if (camera) {
@@ -335,12 +371,34 @@ fun PrompterScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .pointerInput(viewModel) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val pressed = event.changes.any { it.pressed }
+                                if (pressed && !fingerDown) {
+                                    // Catching a fling shouldn't register as a tap on a word below.
+                                    ignoreNextTap = userDragging
+                                    fingerDown = true
+                                    cancelAutoScroll()
+                                    viewModel.setUserScrolling(true)
+                                } else if (!pressed && fingerDown) {
+                                    fingerDown = false
+                                    if (!userDragging) viewModel.setUserScrolling(false)
+                                }
+                            }
+                        }
+                    }
                     .verticalScroll(scrollState)
                     .pointerInput(displayText, marginPx, topSpacerPx) {
                         // Tap a word to carry on from it; tap beside the text, or long-press anywhere,
                         // to show or hide the controls.
                         detectTapGestures(
                             onTap = { pos ->
+                                if (ignoreNextTap) {
+                                    ignoreNextTap = false
+                                    return@detectTapGestures
+                                }
                                 val word = textLayout?.let { layout ->
                                     val local = pos - Offset(marginPx, topSpacerPx)
                                     if (local.y < 0f || local.y > layout.size.height) return@let null

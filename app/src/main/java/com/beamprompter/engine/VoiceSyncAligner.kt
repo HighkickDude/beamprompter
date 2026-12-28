@@ -227,6 +227,21 @@ class VoiceSyncAligner {
         ignoredPartialPrefix = emptyList()
     }
 
+    /**
+     * Records recognizer updates arriving while the user is scrolling by hand without moving the
+     * cursor, so any words spoken before release are ignored once [jumpToWord] commits the new spot.
+     */
+    @Synchronized
+    fun notePartialDuringScroll(partialTranscript: String, isEndpoint: Boolean) {
+        if (isEndpoint) {
+            lastPartialWords = emptyList()
+            ignoredPartialPrefix = emptyList()
+        } else {
+            val rawPartialWords = tokenizeRaw(partialTranscript)
+            if (rawPartialWords.isNotEmpty()) lastPartialWords = rawPartialWords
+        }
+    }
+
     private fun buildSentenceStarts(tokens: List<ScriptToken>): IntArray {
         if (tokens.isEmpty()) return IntArray(0)
         val starts = IntArray(tokens.last().sentenceIndex + 1)

@@ -198,6 +198,26 @@ class VoiceSyncAlignerTest {
     }
 
     @Test
+    fun wordsHeardDuringManualScrollDoNotSnapCursorAfterRelease() {
+        readEverythingUpTo("BECAUSE THE SPEECH RECOGNITION MODEL RUNS COMPLETELY OFFLINE ON THE TABLET'S PROCESSOR THERE IS NO INTERNET LATENCY AND ZERO CLOUD SUBSCRIPTION REQUIRED")
+        val beforeScroll = aligner.cursor
+        // Speech arriving while the user's finger is scrolling must not move the cursor...
+        aligner.notePartialDuringScroll("IF YOU PAUSE TO CATCH YOUR BREATH", isEndpoint = false)
+        assertEquals(beforeScroll, aligner.cursor)
+        // ...and once scrolling settles higher up, repeating that partial must not push it back down.
+        val higherTarget = indexOf("welcome")
+        aligner.jumpToWord(higherTarget)
+        assertEquals(
+            higherTarget,
+            aligner.onTranscriptUpdate("IF YOU PAUSE TO CATCH YOUR BREATH", isEndpoint = false)
+        )
+        assertEquals(
+            indexOf("studio"),
+            aligner.onTranscriptUpdate("IF YOU PAUSE TO CATCH YOUR BREATH WELCOME BACK TO THE STUDIO", isEndpoint = false)
+        )
+    }
+
+    @Test
     fun aCommonPhraseInAnAdLibDoesNotPullItBack() {
         readEverythingUpTo("BECAUSE THE SPEECH RECOGNITION MODEL RUNS COMPLETELY OFFLINE ON THE TABLET'S PROCESSOR THERE IS NO INTERNET LATENCY AND ZERO CLOUD SUBSCRIPTION REQUIRED")
         val before = aligner.cursor

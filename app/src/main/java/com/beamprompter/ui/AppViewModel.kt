@@ -62,6 +62,8 @@ data class UiState(
     val promptText: String = "",
     val tokens: List<ScriptToken> = emptyList(),
     val activeWordIndex: Int = 0,
+    /** Increments on programmatic moves so manual finger scrolls never trigger an auto-scroll snap. */
+    val autoScrollToken: Long = 0L,
     val isRunning: Boolean = false,
     val countdownRemaining: Int = 0,
     val elapsedSeconds: Int = 0,
@@ -112,6 +114,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val micDevices = MicDevices(app)
     private val engine = OfflineSpeechEngine(app)
     private val aligner = VoiceSyncAligner()
+    private val cursorLock = Any()
+    @Volatile private var userScrolling = false
 
     private val _ui = MutableStateFlow(
         UiState(library = library.library.value, settings = settingsStore.settings.value).let { s ->
@@ -414,18 +418,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val script = _ui.value.selectedScript ?: return
         if (script.body.isBlank()) return
         stopMicTest()
-        val tokens = aligner.loadScript(script.body)
-        _ui.update {
-            it.copy(
-                screen = Screen.PROMPTER, promptText = script.body, tokens = tokens,
-                activeWordIndex = 0, lastHeardText = "", elapsedSeconds = 0
-            )
+        synchronized(cursorLock) {
+            userScrolling = false
+            val tokens = aligner.loadScript(script.body)
+            _ui.update {
+                it.copy(
+                    screen = Screen.PROMPTER, promptText = script.body, tokens = tokens,
+                    activeWordIndex = 0, autoScrollToken = it.autoScrollToken + 1,
+                    lastHeardText = "", elapsedSeconds = 0
+                )
+            }
         }
     }
 
     fun exitPrompter() {
         stopPrompting()
         stopMicTest()
+        synchronized(cursorLock) { userScrolling = false }
         _ui.update { it.copy(screen = Screen.LIBRARY) }
         maybeAutoInstall()
     }
@@ -446,16 +455,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         jumpToWord((_ui.value.activeWordIndex + delta).coerceIn(0, tokens.lastIndex))
     }
 
+    /** Pauses voice sync and fixed-speed advancing while a finger is touching or scrolling the script. */
+    fun setUserScrolling(scrolling: Boolean) {
+        synchronized(cursorLock) {
+            userScrolling = scrolling
+        }
+    }
+
+    /** Commits the word left on the eye-line after a finger scroll without snapping the scroll position. */
+    fun finishUserScroll(wordIndex: Int?) {
+        synchronized(cursorLock) {
+            val target = wordIndex ?: _ui.value.activeWordIndex
+            aligner.jumpToWord(target)
+            _ui.update { it.copy(activeWordIndex = aligner.cursor) }
+            userScrolling = false
+        }
+    }
+
     /** Carries on from script word [index]: voice sync listens for it, fixed speed scrolls on from it. */
     fun jumpToWord(index: Int) {
-        aligner.jumpToWord(index)
-        _ui.update { it.copy(activeWordIndex = aligner.cursor) }
+        synchronized(cursorLock) {
+            aligner.jumpToWord(index)
+            _ui.update { it.copy(activeWordIndex = aligner.cursor, autoScrollToken = it.autoScrollToken + 1) }
+        }
     }
 
     fun resetToTop() {
-        aligner.reset()
-        _ui.update { it.copy(activeWordIndex = 0, lastHeardText = "",
-            elapsedSeconds = if (videoTake != null) it.elapsedSeconds else 0) }
+        synchronized(cursorLock) {
+            aligner.reset()
+            _ui.update {
+                it.copy(
+                    activeWordIndex = 0,
+                    autoScrollToken = it.autoScrollToken + 1,
+                    lastHeardText = "",
+                    elapsedSeconds = if (videoTake != null) it.elapsedSeconds else 0
+                )
+            }
+        }
     }
 
     private var videoTake: VideoTake? = null
@@ -526,11 +562,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 manualScrollJob = viewModelScope.launch {
                     while (true) {
                         delay((60_000L / settings.manualWpm).coerceAtLeast(150L))
-                        // Read the position after the delay so nudges made meanwhile aren't undone.
-                        val state = _ui.value
-                        if (state.activeWordIndex < state.tokens.lastIndex) {
-                            jumpToWord(state.activeWordIndex + 1)
-                        } else {
+                        if (userScrolling) continue
+                        // Read the position after the delay so nudges and manual scrolls aren't undone.
+                        val reachedEnd = synchronized(cursorLock) {
+                            if (userScrolling) return@synchronized false
+                            val state = _ui.value
+                            if (state.activeWordIndex < state.tokens.lastIndex) {
+                                aligner.jumpToWord(state.activeWordIndex + 1)
+                                _ui.update {
+                                    it.copy(
+                                        activeWordIndex = aligner.cursor,
+                                        autoScrollToken = it.autoScrollToken + 1
+                                    )
+                                }
+                                false
+                            } else true
+                        }
+                        if (reachedEnd) {
                             // Leave room for the speaker to finish the last line and hold for an edit.
                             if (videoTake == null) stopPrompting()
                             break
@@ -561,18 +609,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             onUpdate = onUpdate@{ update ->
                 // A last chunk can still arrive just after Stop; ignore it.
                 if (!_ui.value.isRunning) return@onUpdate
-                val newIndex = if (update.text.isNotEmpty() || update.isEndpoint) {
-                    aligner.onTranscriptUpdate(update.text, update.isEndpoint)
-                } else {
-                    aligner.cursor
-                }
-                _ui.update {
-                    it.copy(
-                        activeWordIndex = newIndex,
-                        micLevel = update.rmsLevel,
-                        realTimeFactor = update.realTimeFactor,
-                        lastHeardText = update.text.ifEmpty { it.lastHeardText }
-                    )
+                synchronized(cursorLock) {
+                    if (!_ui.value.isRunning) return@synchronized
+                    val newIndex = if (userScrolling) {
+                        aligner.notePartialDuringScroll(update.text, update.isEndpoint)
+                        _ui.value.activeWordIndex
+                    } else if (update.text.isNotEmpty() || update.isEndpoint) {
+                        aligner.onTranscriptUpdate(update.text, update.isEndpoint)
+                    } else {
+                        aligner.cursor
+                    }
+                    _ui.update {
+                        val moved = !userScrolling && newIndex != it.activeWordIndex
+                        it.copy(
+                            activeWordIndex = newIndex,
+                            autoScrollToken = if (moved) it.autoScrollToken + 1 else it.autoScrollToken,
+                            micLevel = update.rmsLevel,
+                            realTimeFactor = update.realTimeFactor,
+                            lastHeardText = update.text.ifEmpty { it.lastHeardText }
+                        )
+                    }
                 }
             },
             onError = ::microphoneFailed
@@ -590,6 +646,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         countdownJob?.cancel()
         manualScrollJob?.cancel()
         elapsedJob?.cancel()
+        synchronized(cursorLock) { userScrolling = false }
         if (_ui.value.isRunning) {
             engine.stopListening()
             aligner.endUtterance()

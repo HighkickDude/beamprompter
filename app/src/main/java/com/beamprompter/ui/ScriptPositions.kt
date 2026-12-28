@@ -12,9 +12,10 @@ internal fun wordAtOrAfter(tokens: List<ScriptToken>, offset: Int): Int? =
 /**
  * The word to carry on from once the line spanning characters [lineStart] until [lineEnd] has been
  * scrolled onto the eye-line by hand: [current] if it's on that line, otherwise the line's first word
- * (or the next word, for a line with nothing to read on it).
+ * (or the next word for an empty/cue line, falling back to the last word past the end).
  */
 internal fun wordOnLine(tokens: List<ScriptToken>, lineStart: Int, lineEnd: Int, current: Int): Int? {
+    if (tokens.isEmpty()) return null
     tokens.getOrNull(current)?.let { if (it.rawStart in lineStart until lineEnd) return current }
-    return tokens.indexOfFirst { it.rawStart >= lineStart }.takeIf { it >= 0 }
+    return tokens.indexOfFirst { it.rawStart >= lineStart }.takeIf { it >= 0 } ?: tokens.lastIndex
 }
