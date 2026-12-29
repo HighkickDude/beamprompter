@@ -160,6 +160,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
 
+        aligner.configureRetake(settings.retakeLookback, settings.retakeSensitivity)
         prepareSpeechModel()
         if (settings.autoCheckUpdates) checkForUpdates(auto = true)
     }
@@ -230,6 +231,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         val after = settings
+        if (before.retakeLookback != after.retakeLookback || before.retakeSensitivity != after.retakeSensitivity) {
+            aligner.configureRetake(after.retakeLookback, after.retakeSensitivity)
+        }
         if (before.syncMode != after.syncMode && _ui.value.isRunning) {
             stopPrompting()
             startPrompting(withCountdown = false)
@@ -300,6 +304,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (id == settings.activeModelId && _ui.value.engine.ready) return
         stopPrompting()
         updateSettings { it.copy(activeModelId = id) }
+        aligner.configureRetake(settings.retakeLookback, settings.retakeSensitivity)
         prepareSpeechModel()
     }
 

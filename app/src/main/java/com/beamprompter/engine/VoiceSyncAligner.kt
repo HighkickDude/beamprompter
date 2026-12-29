@@ -1,5 +1,7 @@
 package com.beamprompter.engine
 
+import com.beamprompter.data.RetakeLookback
+import com.beamprompter.data.RetakeSensitivity
 import java.text.Normalizer
 import kotlin.math.max
 import kotlin.math.min
@@ -39,6 +41,8 @@ class VoiceSyncAligner {
     private var lastPartialWords: List<String> = emptyList()
     private var ignoredPartialPrefix: List<String> = emptyList()
     private var currentCursor: Int = 0
+    private var retakeLookback: RetakeLookback = RetakeLookback.TWO_SENTENCES
+    private var retakeSensitivity: RetakeSensitivity = RetakeSensitivity.BALANCED
 
     companion object {
         // Scripts written without spaces between words (Chinese, Japanese, Thai, Lao, Khmer, Myanmar)
@@ -63,12 +67,8 @@ class VoiceSyncAligner {
         private const val MAX_HISTORY = 12
         private const val MATCH_CONTEXT_WORDS = 4
 
-        // Retakes: look back at most the last two sentences (capped for unpunctuated text), and
-        // require four words once further back than RETAKE_NEAR within that span.
-        private const val RETAKE_SENTENCES = 2
-        private const val RETAKE_MAX_WORDS = 80
+        // Distance within which RetakeSensitivity.nearWords suffices; further back uses farWords.
         private const val RETAKE_NEAR = 40
-        private const val RETAKE_MIN_SCORE = 5.5f
 
         /** Splits a script into words to follow, skipping [bracketed cues]. */
         fun tokenize(rawText: String): List<ScriptToken> {
@@ -195,6 +195,12 @@ class VoiceSyncAligner {
     val cursor: Int @Synchronized get() = currentCursor
 
     @Synchronized
+    fun configureRetake(lookback: RetakeLookback, sensitivity: RetakeSensitivity) {
+        retakeLookback = lookback
+        retakeSensitivity = sensitivity
+    }
+
+    @Synchronized
     fun loadScript(rawText: String): List<ScriptToken> {
         scriptTokens = tokenize(rawText)
         sentenceStarts = buildSentenceStarts(scriptTokens)
@@ -274,10 +280,12 @@ class VoiceSyncAligner {
             lastPartialWords = rawPartialWords
         }
 
-        val combined = buildList {
+        val allRecent = buildList {
             addAll(committedSpokenHistory)
             addAll(partialWords)
-        }.takeLast(MATCH_CONTEXT_WORDS)
+        }
+        val combined = allRecent.takeLast(MATCH_CONTEXT_WORDS)
+        val retakeContext = allRecent.takeLast(max(MATCH_CONTEXT_WORDS, retakeSensitivity.farWords))
 
         if (isEndpoint && partialWords.isNotEmpty()) {
             partialWords.forEach { word ->
@@ -288,17 +296,21 @@ class VoiceSyncAligner {
 
         if (combined.isEmpty()) return currentCursor
 
-        val windowStart = max(0, currentCursor - LOOKBACK_WINDOW)
+        val windowStart = if (retakeLookback == RetakeLookback.OFF) currentCursor else max(0, currentCursor - LOOKBACK_WINDOW)
         val windowEnd = min(scriptTokens.lastIndex, currentCursor + LOOKAHEAD_WINDOW)
 
         var bestIndex = currentCursor
         var bestScore = Float.NEGATIVE_INFINITY
         var bestAheadMatch = 0f // the strongest raw match from the cursor onwards, for the retake check
+        var bestAheadCandidate = -1
 
         for (candidate in windowStart..windowEnd) {
             val match = phraseMatch(combined, candidate, windowStart) ?: continue
             val alignmentScore = match.score
-            if (candidate >= currentCursor) bestAheadMatch = max(bestAheadMatch, alignmentScore)
+            if (candidate >= currentCursor && alignmentScore > bestAheadMatch) {
+                bestAheadMatch = alignmentScore
+                bestAheadCandidate = candidate
+            }
 
             // Prefer smooth forward progress.
             val delta = candidate - currentCursor
@@ -328,7 +340,12 @@ class VoiceSyncAligner {
 
         // Starting a passage over: a phrase already read, said again, takes the prompter back there.
         // (Only on fresh words: an update without any would just find the phrase finished last time.)
-        if (partialWords.isNotEmpty()) findRetake(combined, bestAheadMatch)?.let { currentCursor = it }
+        if (partialWords.isNotEmpty()) {
+            val aheadForRetake = if (retakeContext.size > combined.size && bestAheadCandidate >= 0) {
+                max(bestAheadMatch, phraseMatch(retakeContext, bestAheadCandidate, windowStart)?.score ?: 0f)
+            } else bestAheadMatch
+            findRetake(retakeContext, aheadForRetake)?.let { currentCursor = it }
+        }
 
         // A pause right after saying the word the cursor is on means that word is done: step on to
         // the next one, so the end of a sentence or section scrolls away instead of staying put
@@ -384,25 +401,28 @@ class VoiceSyncAligner {
      * A retake: the speaker went back and is saying a passage they already read. Returns the script
      * word to move back to, or null.
      *
-     * Lookback is limited to the last [RETAKE_SENTENCES] sentences before the cursor (capped at
-     * [RETAKE_MAX_WORDS] words if the script has no sentence boundaries). It takes a real phrase,
-     * not a word or two: three matching words in a row (four when further back than [RETAKE_NEAR]
-     * words), adding up to more than a couple of short common words. And the same phrase must not
-     * also fit from the current word onwards ([aheadMatch]), so a line the script repeats is read
-     * forwards rather than backwards.
+     * Lookback range and match strictness follow [retakeLookback] and [retakeSensitivity]. The same
+     * phrase must not also fit from the current word onwards ([aheadMatch]), so a line the script
+     * repeats is read forwards rather than backwards.
      */
     private fun findRetake(spoken: List<String>, aheadMatch: Float): Int? {
-        if (spoken.size < 3 || currentCursor == 0) return null
+        if (retakeLookback == RetakeLookback.OFF || currentCursor == 0) return null
+        if (spoken.size < retakeSensitivity.nearWords) return null
         val floor = retakeFloor(currentCursor)
+        val minUnspaced = when (retakeSensitivity) {
+            RetakeSensitivity.QUICK -> 3
+            RetakeSensitivity.BALANCED -> 4
+            RetakeSensitivity.STRICT -> 5
+        }
         var best: Int? = null
         var bestScore = aheadMatch + 0.5f
         // Nearest first, so when the phrase was read more than once, the latest reading wins a tie.
         for (candidate in currentCursor - 1 downTo floor) {
             val match = phraseMatch(spoken, candidate, floor, unbroken = true) ?: continue
-            val minWords = if (currentCursor - candidate > RETAKE_NEAR) 4 else 3
+            val minWords = if (currentCursor - candidate > RETAKE_NEAR) retakeSensitivity.farWords else retakeSensitivity.nearWords
             if (match.words < minWords) continue
-            val strong = match.score >= RETAKE_MIN_SCORE ||
-                (isUnspacedChar(spoken.last()) && match.words >= 4) // four characters in Chinese or Japanese
+            val strong = match.score >= retakeSensitivity.minScore ||
+                (isUnspacedChar(spoken.last()) && match.words >= minUnspaced)
             if (strong && match.score > bestScore) {
                 bestScore = match.score
                 best = candidate
@@ -413,9 +433,10 @@ class VoiceSyncAligner {
 
     private fun retakeFloor(cursor: Int): Int {
         if (cursor <= 0 || scriptTokens.isEmpty()) return 0
+        if (retakeLookback == RetakeLookback.WHOLE_SCRIPT) return 0
         val lastReadSentence = scriptTokens[cursor - 1].sentenceIndex
-        val minSentence = max(0, lastReadSentence - (RETAKE_SENTENCES - 1))
-        return max(sentenceStarts[minSentence], max(0, cursor - RETAKE_MAX_WORDS))
+        val minSentence = max(0, lastReadSentence - (retakeLookback.sentences - 1))
+        return max(sentenceStarts[minSentence], max(0, cursor - retakeLookback.maxWords))
     }
 
     private fun stripIgnoredPrefix(rawPartial: List<String>): List<String> {

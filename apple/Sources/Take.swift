@@ -17,6 +17,8 @@ final class Take: ObservableObject {
     private var generation = UUID()
     private var speed = 140
     private var voice = false
+    private var retakeLookback: RetakeLookback = .twoSentences
+    private var retakeSensitivity: RetakeSensitivity = .balanced
     private var passage = Passage("")
     private var lastTranscript = ""
     private var ignoredPrefix = ""
@@ -54,11 +56,21 @@ final class Take: ObservableObject {
         return source
     }
 
-    func play(_ passage: Passage, voice: Bool, locale: String, speed: Int, delay: Int) {
+    func play(
+        _ passage: Passage,
+        voice: Bool,
+        locale: String,
+        speed: Int,
+        delay: Int,
+        retakeLookback: RetakeLookback = .twoSentences,
+        retakeSensitivity: RetakeSensitivity = .balanced
+    ) {
         guard phase == .idle else { return }
         self.passage = passage
         self.speed = speed
         self.voice = voice
+        self.retakeLookback = retakeLookback
+        self.retakeSensitivity = retakeSensitivity
         note = nil
         phase = .preparing
         lastTranscript = ""
@@ -106,7 +118,12 @@ final class Take: ObservableObject {
             lastTranscript = text
             if !text.hasPrefix(ignoredPrefix) { ignoredPrefix = "" }
             if !dragging {
-                cursor = passage.follow(String(text.dropFirst(ignoredPrefix.count)), from: cursor)
+                cursor = passage.follow(
+                    String(text.dropFirst(ignoredPrefix.count)),
+                    from: cursor,
+                    lookback: retakeLookback,
+                    sensitivity: retakeSensitivity
+                )
             }
         case .speechEnded:
             guard phase == .running else { return }

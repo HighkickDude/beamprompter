@@ -51,5 +51,20 @@ final class PassageTests: XCTestCase {
     func testUnpunctuatedRetakeIsCapped() {
         let passage = Passage("every little detail counts " + String(repeating: "then ", count: 110))
         XCTAssertEqual(passage.follow("every little detail counts", from: 110), 110)
+        XCTAssertEqual(passage.follow("every little detail counts", from: 110, lookback: .wholeScript), 3)
+    }
+
+    func testRetakeLookbackAndSensitivityOptions() {
+        let passage = Passage("Welcome back to the studio today. Every little detail counts right now. Because the model runs offline on device. If you pause we wait.")
+        let startOfSentence3 = passage.words.firstIndex { $0.value == "if" }!
+        let runsOffline = passage.words.firstIndex { $0.value == "offline" }!
+        let studio = passage.words.firstIndex { $0.value == "studio" }!
+
+        XCTAssertEqual(passage.follow("the model runs offline", from: startOfSentence3, lookback: .off), startOfSentence3)
+        XCTAssertEqual(passage.follow("every little detail counts", from: startOfSentence3, lookback: .oneSentence), startOfSentence3)
+        XCTAssertEqual(passage.follow("the model runs offline", from: startOfSentence3, lookback: .oneSentence), runsOffline)
+        XCTAssertEqual(passage.follow("welcome back to the studio", from: startOfSentence3, lookback: .threeSentences), studio)
+        XCTAssertEqual(passage.follow("model runs offline", from: startOfSentence3, lookback: .twoSentences, sensitivity: .strict), startOfSentence3)
+        XCTAssertEqual(passage.follow("the model runs offline", from: startOfSentence3, lookback: .twoSentences, sensitivity: .strict), runsOffline)
     }
 }

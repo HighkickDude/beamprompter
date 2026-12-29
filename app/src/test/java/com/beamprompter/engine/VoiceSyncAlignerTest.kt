@@ -1,5 +1,7 @@
 package com.beamprompter.engine
 
+import com.beamprompter.data.RetakeLookback
+import com.beamprompter.data.RetakeSensitivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -215,6 +217,47 @@ class VoiceSyncAlignerTest {
             indexOf("studio"),
             aligner.onTranscriptUpdate("IF YOU PAUSE TO CATCH YOUR BREATH WELCOME BACK TO THE STUDIO", isEndpoint = false)
         )
+    }
+
+    @Test
+    fun retakeLookbackSettingControlsHowFarBackVoiceSyncCanJump() {
+        readEverythingUpTo("BECAUSE THE SPEECH RECOGNITION MODEL RUNS COMPLETELY OFFLINE ON THE TABLET'S PROCESSOR THERE IS NO INTERNET LATENCY AND ZERO CLOUD SUBSCRIPTION REQUIRED")
+        val atSentence3 = aligner.cursor
+
+        // Off never jumps back, even to the sentence just finished.
+        aligner.configureRetake(RetakeLookback.OFF, RetakeSensitivity.BALANCED)
+        assertEquals(atSentence3, speakWithoutPause("BECAUSE THE SPEECH RECOGNITION"))
+
+        // 1 sentence covers sentence 2 (just finished), not sentence 1.
+        aligner.configureRetake(RetakeLookback.ONE_SENTENCE, RetakeSensitivity.BALANCED)
+        assertEquals(atSentence3, speakWithoutPause("TODAY WE ARE TESTING"))
+        assertEquals(indexOf("recognition"), speakWithoutPause("BECAUSE THE SPEECH RECOGNITION"))
+
+        // Whole script reaches all the way back to sentence 0 from mid-sentence 3.
+        aligner.jumpToWord(atSentence3)
+        speak("IF YOU PAUSE TO CATCH YOUR BREATH OR GO OFF SCRIPT FOR A MOMENT")
+        aligner.configureRetake(RetakeLookback.WHOLE_SCRIPT, RetakeSensitivity.BALANCED)
+        assertEquals(indexOf("studio"), speakWithoutPause("WELCOME BACK TO THE STUDIO"))
+    }
+
+    @Test
+    fun retakeSensitivityAdjustsRequiredWordCount() {
+        readEverythingUpTo("BECAUSE THE SPEECH RECOGNITION MODEL RUNS COMPLETELY OFFLINE ON THE TABLET'S PROCESSOR THERE IS NO INTERNET LATENCY AND ZERO CLOUD SUBSCRIPTION REQUIRED")
+        val atSentence3 = aligner.cursor
+
+        // Strict needs 4 matching words even nearby, so 3 words won't jump back...
+        aligner.configureRetake(RetakeLookback.TWO_SENTENCES, RetakeSensitivity.STRICT)
+        assertEquals(atSentence3, speakWithoutPause("BECAUSE THE SPEECH"))
+        // ...and 4 words does.
+        assertEquals(indexOf("recognition"), speakWithoutPause("BECAUSE THE SPEECH RECOGNITION"))
+
+        // Quick jumps back with 3 words even beyond 40 words back.
+        val longAligner = VoiceSyncAligner()
+        val filler = List(45) { "then" }.joinToString(" ")
+        val longTokens = longAligner.loadScript("Every little detail counts right now. $filler final word.")
+        longAligner.configureRetake(RetakeLookback.TWO_SENTENCES, RetakeSensitivity.QUICK)
+        longAligner.jumpToWord(longTokens.lastIndex)
+        assertEquals(2, longAligner.onTranscriptUpdate("EVERY LITTLE DETAIL", isEndpoint = false))
     }
 
     @Test

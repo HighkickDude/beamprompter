@@ -65,6 +65,7 @@ class PersistenceTest {
             sideMarginDp = 320f, highlightStyles = setOf(HighlightStyle.UNDERLINE, HighlightStyle.BOX),
             eyeLineColor = 0xFF4ADE80, markerShape = MarkerShape.CHEVRON, markerSides = MarkerSides.LEFT, markerSizeDp = 30f,
             eyeLineThicknessDp = 3f, eyeLineOpacity = 0.6f, eyeLineDashed = true, readingBand = true, textColor = 0xFFFDE047,
+            retakeLookback = RetakeLookback.FIVE_SENTENCES, retakeSensitivity = RetakeSensitivity.STRICT,
             countdownEnabled = false, countdownSeconds = 7, micDeviceId = 42, audioSource = AudioSourceChoice.UNPROCESSED,
             autoInstallUpdates = false
         )

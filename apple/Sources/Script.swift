@@ -24,6 +24,93 @@ struct Script: Identifiable, Codable, Equatable {
     """)
 }
 
+enum RetakeLookback: String, CaseIterable, Identifiable {
+    case off
+    case oneSentence
+    case twoSentences
+    case threeSentences
+    case fiveSentences
+    case tenSentences
+    case wholeScript
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .off: "Off"
+        case .oneSentence: "1 sentence"
+        case .twoSentences: "2 sentences"
+        case .threeSentences: "3 sentences"
+        case .fiveSentences: "5 sentences"
+        case .tenSentences: "10 sentences"
+        case .wholeScript: "Whole script"
+        }
+    }
+
+    var sentences: Int {
+        switch self {
+        case .off: 0
+        case .oneSentence: 1
+        case .twoSentences: 2
+        case .threeSentences: 3
+        case .fiveSentences: 5
+        case .tenSentences: 10
+        case .wholeScript: Int.max
+        }
+    }
+
+    var maxWords: Int {
+        switch self {
+        case .off: 0
+        case .oneSentence: 40
+        case .twoSentences: 80
+        case .threeSentences: 120
+        case .fiveSentences: 200
+        case .tenSentences: 350
+        case .wholeScript: Int.max
+        }
+    }
+}
+
+enum RetakeSensitivity: String, CaseIterable, Identifiable {
+    case quick
+    case balanced
+    case strict
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .quick: "Quick"
+        case .balanced: "Balanced"
+        case .strict: "Strict"
+        }
+    }
+
+    var nearWords: Int { self == .strict ? 4 : 3 }
+    var farWords: Int {
+        switch self {
+        case .quick: 3
+        case .balanced: 4
+        case .strict: 5
+        }
+    }
+    var minLength: Int {
+        switch self {
+        case .quick: 10
+        case .balanced: 12
+        case .strict: 16
+        }
+    }
+    var minUnspaced: Int {
+        switch self {
+        case .quick: 3
+        case .balanced: 4
+        case .strict: 5
+        }
+    }
+}
+
 /// UTF-16 offsets match TextKit even when a cue contains emoji.
 struct Passage {
     struct Word {
@@ -37,8 +124,6 @@ struct Passage {
     let cues: [NSRange]
     let sentenceStarts: [Int]
 
-    private static let retakeSentences = 2
-    private static let retakeMaxWords = 80
     private static let sentenceEnders: Set<unichar> = [
         0x002E, 0x0021, 0x003F, 0x2026, // . ! ? …
         0x3002, 0xFF01, 0xFF1F,         // 。 ！ ？
@@ -120,20 +205,29 @@ struct Passage {
         return false
     }
 
-    private func retakeFloor(from cursor: Int) -> Int {
+    private func retakeFloor(from cursor: Int, lookback: RetakeLookback) -> Int {
         guard cursor > 0, !words.isEmpty else { return 0 }
-        let lastReadSentence = words[cursor - 1].sentence
-        let minSentence = max(0, lastReadSentence - (Self.retakeSentences - 1))
-        return max(sentenceStarts[minSentence], max(0, cursor - Self.retakeMaxWords))
+        switch lookback {
+        case .off: return cursor
+        case .wholeScript: return 0
+        default:
+            let lastReadSentence = words[cursor - 1].sentence
+            let minSentence = max(0, lastReadSentence - (lookback.sentences - 1))
+            return max(sentenceStarts[minSentence], max(0, cursor - lookback.maxWords))
+        }
     }
 
-    /// Prefer the closest forward reading. A retake only looks back across the
-    /// last two sentences (capped for unpunctuated text) and needs three
-    /// consecutive words nearby, four farther back, and more than filler words.
-    func follow(_ transcript: String, from cursor: Int) -> Int {
+    /// Prefer the closest forward reading. Retake lookback range and strictness
+    /// follow [lookback] and [sensitivity].
+    func follow(
+        _ transcript: String,
+        from cursor: Int,
+        lookback: RetakeLookback = .twoSentences,
+        sensitivity: RetakeSensitivity = .balanced
+    ) -> Int {
         let spoken = Passage(String(transcript.suffix(160))).words.suffix(5).reversed().map(\.value)
         guard let last = spoken.first, words.indices.contains(cursor) else { return cursor }
-        let floor = retakeFloor(from: cursor)
+        let floor = retakeFloor(from: cursor, lookback: lookback)
         var best = cursor
         var strength = 0
         for i in floor...min(cursor + 18, words.count - 1) where words[i].value == last {
@@ -146,8 +240,9 @@ struct Passage {
                 length += key.count
             }
             if i < cursor {
-                guard count >= (cursor - i <= 40 ? 3 : 4),
-                      length >= 12 || (count >= 4 && length == count) else { continue }
+                let minWords = cursor - i <= 40 ? sensitivity.nearWords : sensitivity.farWords
+                guard count >= minWords,
+                      length >= sensitivity.minLength || (count >= sensitivity.minUnspaced && length == count) else { continue }
             } else if i > cursor + 2 && count < (i > cursor + 6 ? 3 : 2) {
                 continue
             }

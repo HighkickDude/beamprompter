@@ -32,6 +32,65 @@ enum class MarkerShape(val label: String) { TRIANGLE("Arrow"), CHEVRON("Chevron"
 
 enum class MarkerSides(val label: String) { BOTH("Both sides"), LEFT("Left"), RIGHT("Right") }
 
+/** How far back voice sync looks when you repeat an earlier passage for a retake. */
+enum class RetakeLookback(
+    val label: String,
+    val sentences: Int,
+    val maxWords: Int,
+    val detail: String
+) {
+    OFF(
+        "Off", 0, 0,
+        "Voice sync only moves forward. Scroll by hand or tap a word to go back."
+    ),
+    ONE_SENTENCE(
+        "1 sentence", 1, 40,
+        "Only looks back inside the sentence you're on (or just finished)."
+    ),
+    TWO_SENTENCES(
+        "2 sentences", 2, 80,
+        "Looks back across the last 2 sentences (up to 80 words without punctuation)."
+    ),
+    THREE_SENTENCES(
+        "3 sentences", 3, 120,
+        "Looks back across the last 3 sentences (up to 120 words without punctuation)."
+    ),
+    FIVE_SENTENCES(
+        "5 sentences", 5, 200,
+        "Covers roughly a full paragraph (last 5 sentences, up to 200 words)."
+    ),
+    TEN_SENTENCES(
+        "10 sentences", 10, 350,
+        "Covers a longer section (last 10 sentences, up to 350 words)."
+    ),
+    WHOLE_SCRIPT(
+        "Whole script", Int.MAX_VALUE, Int.MAX_VALUE,
+        "Looks all the way back to the start of the script."
+    )
+}
+
+/** How much of a repeated phrase must match before voice sync jumps back. */
+enum class RetakeSensitivity(
+    val label: String,
+    val nearWords: Int,
+    val farWords: Int,
+    val minScore: Float,
+    val detail: String
+) {
+    QUICK(
+        "Quick", 3, 3, 4.5f,
+        "Jumps back after 3 matching words anywhere in range. Fastest pickup, more likely to jump on similar phrasing."
+    ),
+    BALANCED(
+        "Balanced", 3, 4, 5.5f,
+        "Needs 3 words nearby (within 40 words) or 4 further back, ignoring short filler phrases."
+    ),
+    STRICT(
+        "Strict", 4, 5, 7.5f,
+        "Needs 4 matching words nearby or 5 further back. Best with wider lookback ranges to avoid accidental jumps."
+    )
+}
+
 /**
  * Which of Android's capture paths to record from. Each one tells the tablet's audio chip how much
  * of its own clean-up (automatic gain, noise suppression, mic selection) to apply before the app
@@ -105,6 +164,8 @@ data class PrompterSettings(
     // Playback
     val syncMode: SyncMode = SyncMode.VOICE_SYNC,
     val manualWpm: Int = 150,
+    val retakeLookback: RetakeLookback = RetakeLookback.TWO_SENTENCES,
+    val retakeSensitivity: RetakeSensitivity = RetakeSensitivity.BALANCED,
     val countdownEnabled: Boolean = true,
     val countdownSeconds: Int = 3,
     val scrollDurationMs: Int = 320,
@@ -155,6 +216,8 @@ object SettingsJson {
         put("cueOpacity", s.cueOpacity.toDouble())
         put("syncMode", s.syncMode.name)
         put("manualWpm", s.manualWpm)
+        put("retakeLookback", s.retakeLookback.name)
+        put("retakeSensitivity", s.retakeSensitivity.name)
         put("countdownEnabled", s.countdownEnabled)
         put("countdownSeconds", s.countdownSeconds)
         put("scrollDurationMs", s.scrollDurationMs)
@@ -203,6 +266,8 @@ object SettingsJson {
             cueOpacity = f("cueOpacity", d.cueOpacity),
             syncMode = enumOr(o.optString("syncMode"), d.syncMode),
             manualWpm = o.optInt("manualWpm", d.manualWpm),
+            retakeLookback = enumOr(o.optString("retakeLookback"), d.retakeLookback),
+            retakeSensitivity = enumOr(o.optString("retakeSensitivity"), d.retakeSensitivity),
             countdownEnabled = o.optBoolean("countdownEnabled", d.countdownEnabled),
             countdownSeconds = o.optInt("countdownSeconds", d.countdownSeconds),
             scrollDurationMs = o.optInt("scrollDurationMs", d.scrollDurationMs),

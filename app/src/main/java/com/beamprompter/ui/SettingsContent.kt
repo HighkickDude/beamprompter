@@ -53,6 +53,8 @@ import com.beamprompter.data.HighlightStyle
 import com.beamprompter.data.MarkerShape
 import com.beamprompter.data.MarkerSides
 import com.beamprompter.data.PrompterSettings
+import com.beamprompter.data.RetakeLookback
+import com.beamprompter.data.RetakeSensitivity
 import com.beamprompter.data.SyncMode
 import com.beamprompter.data.TextAlignChoice
 import com.beamprompter.data.WeightChoice
@@ -159,12 +161,26 @@ fun CueSettings(s: PrompterSettings, update: ((PrompterSettings) -> PrompterSett
 fun PlaybackSettings(s: PrompterSettings, update: ((PrompterSettings) -> PrompterSettings) -> Unit) {
     SettingsSection(
         "Playback",
-        summary = (if (s.syncMode == SyncMode.VOICE_SYNC) "Follows your voice" else "Fixed ${s.manualWpm} WPM") +
-            " · countdown " + (if (s.countdownEnabled) "${s.countdownSeconds} s" else "off")
+        summary = (if (s.syncMode == SyncMode.VOICE_SYNC) {
+            "Follows your voice · retake ${s.retakeLookback.label.lowercase()}"
+        } else {
+            "Fixed ${s.manualWpm} WPM"
+        }) + " · countdown " + (if (s.countdownEnabled) "${s.countdownSeconds} s" else "off")
     ) {
         ChoiceSetting("Scrolling", SyncMode.entries, s.syncMode,
             { if (it == SyncMode.VOICE_SYNC) "Follow my voice" else "Fixed speed" }) { v -> update { it.copy(syncMode = v) } }
-        if (s.syncMode == SyncMode.MANUAL_WPM) {
+        if (s.syncMode == SyncMode.VOICE_SYNC) {
+            ChoiceSetting("Retake lookback", RetakeLookback.entries, s.retakeLookback, { it.label }) { v ->
+                update { it.copy(retakeLookback = v) }
+            }
+            Hint(s.retakeLookback.detail)
+            if (s.retakeLookback != RetakeLookback.OFF) {
+                ChoiceSetting("Retake sensitivity", RetakeSensitivity.entries, s.retakeSensitivity, { it.label }) { v ->
+                    update { it.copy(retakeSensitivity = v) }
+                }
+                Hint(s.retakeSensitivity.detail)
+            }
+        } else {
             SliderSetting("Fixed speed", "${s.manualWpm} WPM", s.manualWpm.toFloat(), 60f..320f,
                 { v -> update { it.copy(manualWpm = (v / 5).roundToInt() * 5) } })
         }

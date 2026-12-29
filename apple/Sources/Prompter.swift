@@ -11,6 +11,8 @@ struct Prompter: View {
     @AppStorage("speed") private var speed = 140.0
     @AppStorage("delay") private var delay = 3
     @AppStorage("language") private var language = Locale.current.identifier
+    @AppStorage("retakeLookback") private var retakeLookbackRaw = RetakeLookback.twoSentences.rawValue
+    @AppStorage("retakeSensitivity") private var retakeSensitivityRaw = RetakeSensitivity.balanced.rawValue
     @AppStorage("fontSize") private var fontSize = UIDevice.current.userInterfaceIdiom == .pad ? 52.0 : 32.0
     @AppStorage("margin") private var margin = 22.0
     @AppStorage("cueScale") private var cueScale = 0.6
@@ -106,7 +108,15 @@ struct Prompter: View {
             Spacer()
             Button {
                 if take.phase == .idle {
-                    take.play(passage, voice: voice, locale: language, speed: Int(speed), delay: delay)
+                    take.play(
+                        passage,
+                        voice: voice,
+                        locale: language,
+                        speed: Int(speed),
+                        delay: delay,
+                        retakeLookback: RetakeLookback(rawValue: retakeLookbackRaw) ?? .twoSentences,
+                        retakeSensitivity: RetakeSensitivity(rawValue: retakeSensitivityRaw) ?? .balanced
+                    )
                 } else {
                     take.stop()
                 }
@@ -151,6 +161,18 @@ struct Prompter: View {
                         Picker("Language", selection: $language) {
                             ForEach(speechLanguages, id: \.self) { code in
                                 Text(Locale.current.localizedString(forIdentifier: code) ?? code).tag(code)
+                            }
+                        }
+                        Picker("Retake lookback", selection: $retakeLookbackRaw) {
+                            ForEach(RetakeLookback.allCases) { option in
+                                Text(option.label).tag(option.rawValue)
+                            }
+                        }
+                        if (RetakeLookback(rawValue: retakeLookbackRaw) ?? .twoSentences) != .off {
+                            Picker("Retake sensitivity", selection: $retakeSensitivityRaw) {
+                                ForEach(RetakeSensitivity.allCases) { option in
+                                    Text(option.label).tag(option.rawValue)
+                                }
                             }
                         }
                         Text("Voice sync needs on-device recognition for your language. If it stops during a take, scrolling continues at the speed below.")
